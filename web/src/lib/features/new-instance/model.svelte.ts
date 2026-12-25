@@ -37,6 +37,7 @@ export class NewDialogModel {
   ack = $state(false);
   creating = $state(false);
   folderName = $state("");
+  // The trust question of a start that got a 428. It goes before the question about the open folder.
   #trustPrompt = $state<TrustPrompt | null>(null);
   // The clone view is open.
   #cloning = $state(false);
@@ -51,6 +52,14 @@ export class NewDialogModel {
   readonly #nodeQuery: ReturnType<typeof createNodeQuery>;
   readonly needsAck = $derived(this.#mustAgree());
   readonly canClone = $derived(this.#nodeCanClone());
+  // The trust question of the open folder, or null when it is trusted or an older node does not say.
+  readonly #openPrompt = $derived(this.#openFolderPrompt());
+  /** The trust question to show. It comes up as soon as an untrusted folder opens. */
+  readonly trustPrompt = $derived(this.#trustPrompt ?? this.#openPrompt);
+  /** False for an untrusted folder: only "Trust and start" can start there. */
+  readonly canStartPlain = $derived(this.#openPrompt === null);
+  /** The question about the open folder has no Cancel: another folder is the way out, and nothing is written before a yes. */
+  readonly canCancelTrust = $derived(this.#trustPrompt !== null && this.#trustPrompt.path !== this.#openPrompt?.path);
 
   constructor(opts: NewDialogOptions) {
     // The dialog opens again after a 428 with the folder, user and name of that start, and its trust question.
@@ -107,10 +116,6 @@ export class NewDialogModel {
 
   get crumbs() {
     return this.#browser.crumbs;
-  }
-
-  get trustPrompt() {
-    return this.#trustPrompt;
   }
 
   get mkdirPending() {
@@ -204,6 +209,11 @@ export class NewDialogModel {
     return !!this.#opts.busyReason() && !this.ack;
   }
 
+  #openFolderPrompt(): TrustPrompt | null {
+    const open = this.#browser.listing;
+    return open?.trusted === false ? { path: open.path, user: this.#users.chosen ?? "" } : null;
+  }
+
   #nodeCanClone(): boolean {
     return this.#nodeQuery.data?.clone === true;
   }
@@ -220,7 +230,7 @@ export class NewDialogModel {
   // A trust start uses the prompt's folder and user, so it works while the listing loads or after a browse error.
   #startWith(addTrust: boolean, dirListing: DirListing | null, entry: string | undefined) {
     if (this.needsAck) return;
-    const args = trustStartArgs(this.#trustPrompt, dirListing, entry, addTrust);
+    const args = trustStartArgs(this.trustPrompt, dirListing, entry, addTrust);
     if (!args) return;
     this.#opts.onstart({
       path: args.path,

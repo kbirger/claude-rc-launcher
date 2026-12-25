@@ -3,6 +3,8 @@ import { hostUrl, request } from "../../shared/http";
 export type DirListing = {
   path: string;
   parent: string | null;
+  /** The trust of the listed folder itself. The roots view and an older node do not send it. */
+  trusted?: boolean;
   dirs: { name: string; path: string; trusted?: boolean; kind?: "git" | "github" }[];
 };
 export type UsersInfo = { selectable: boolean; default: string; users: { name: string }[] };

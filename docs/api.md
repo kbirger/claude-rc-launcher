@@ -18,11 +18,13 @@ The command-line client uses the same handlers under `/cli/api` with `Authorizat
 - `user` on `GET /fs` selects the user whose trust is shown. Each directory entry always carries `trusted`, true or
   false. If `user` is omitted, `trusted` is for the configured `service_user`.
   A directory entry below a root also carries `kind`, either `git` or `github`. A regular folder has no `kind`.
-  The roots-level listing has no `kind`.
+  The roots-level listing has no `kind`. The listing itself carries `trusted` for the open folder. The roots level and
+  an older node leave it out.
 - `user` on `POST /fs/mkdir` is the user that owns the new folder. The rules are the same as for `user` on
   `POST /instances`. If `user` is omitted and the node runs as root, the folder belongs to the configured
   `service_user`. The roots do not follow `user`.
 - A start in an untrusted folder gets `428 {error, code: "untrusted", user, path}`. Retry with `addTrust: true` to trust it.
+  `POST /instances/:id/restart` answers the same 428 and stops nothing. Its body is optional: `{addTrust?}`.
 - A start in a folder that already has an instance gets `409 {error, instance}`. The `error` names the user that runs it,
   for example `already running in this directory as alice`.
 

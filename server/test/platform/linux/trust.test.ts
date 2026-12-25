@@ -1,5 +1,17 @@
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
-import { link, mkdtemp, readdir, readFile, readlink, writeFile, rm, stat, chmod, symlink } from "node:fs/promises";
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  writeFile,
+  rm,
+  stat,
+  chmod,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileTrust, isTrustedIn } from "../../../src/platform/linux/trust";
@@ -22,40 +34,49 @@ afterEach(async () => {
 const file = () => join(home, ".claude.json");
 
 describe("isTrustedIn", () => {
-  test("exact, parent and root match", () => {
+  test("exact, parent and root match", async () => {
     const doc = { projects: { "/opt": { hasTrustDialogAccepted: true } } };
-    expect(isTrustedIn(doc, "/opt")).toBe(true);
-    expect(isTrustedIn(doc, "/opt/app/x")).toBe(true);
-    expect(isTrustedIn(doc, "/opt2")).toBe(false);
-    expect(isTrustedIn(doc, "/")).toBe(false);
-    expect(isTrustedIn({ projects: { "/": { hasTrustDialogAccepted: true } } }, "/a/b")).toBe(true);
+    expect(await isTrustedIn(doc, "/opt")).toBe(true);
+    expect(await isTrustedIn(doc, "/opt/app/x")).toBe(true);
+    expect(await isTrustedIn(doc, "/opt2")).toBe(false);
+    expect(await isTrustedIn(doc, "/")).toBe(false);
+    expect(await isTrustedIn({ projects: { "/": { hasTrustDialogAccepted: true } } }, "/a/b")).toBe(true);
   });
 
-  test("false values and bad shapes", () => {
-    expect(isTrustedIn({ projects: { "/opt": { hasTrustDialogAccepted: "yes" } } }, "/opt")).toBe(false);
-    expect(isTrustedIn({ projects: { "/opt": { hasTrustDialogAccepted: false } } }, "/opt")).toBe(false);
-    expect(isTrustedIn({ projects: [] }, "/opt")).toBe(false);
-    expect(isTrustedIn(null, "/opt")).toBe(false);
-    expect(isTrustedIn({ projects: { "/opt": null } }, "/opt")).toBe(false);
+  test("false values and bad shapes", async () => {
+    expect(await isTrustedIn({ projects: { "/opt": { hasTrustDialogAccepted: "yes" } } }, "/opt")).toBe(false);
+    expect(await isTrustedIn({ projects: { "/opt": { hasTrustDialogAccepted: false } } }, "/opt")).toBe(false);
+    expect(await isTrustedIn({ projects: [] }, "/opt")).toBe(false);
+    expect(await isTrustedIn(null, "/opt")).toBe(false);
+    expect(await isTrustedIn({ projects: { "/opt": null } }, "/opt")).toBe(false);
   });
 });
 
 describe("checker", () => {
   test("missing file means untrusted", async () => {
     const check = await fileTrust().checker(home);
-    expect(check("/opt")).toBe(false);
+    expect(await check("/opt")).toBe(false);
   });
 
   test("invalid JSON means untrusted", async () => {
     await writeFile(file(), "{nope");
     const check = await fileTrust().checker(home);
-    expect(check("/opt")).toBe(false);
+    expect(await check("/opt")).toBe(false);
   });
 
   test("reads trusted folders", async () => {
     await writeFile(file(), JSON.stringify({ projects: { "/opt": { hasTrustDialogAccepted: true } } }));
     const check = await fileTrust().checker(home);
-    expect(check("/opt/x")).toBe(true);
+    expect(await check("/opt/x")).toBe(true);
+  });
+
+  test("a trusted parent does not cover a git repository in it", async () => {
+    await mkdir(join(home, "repo", ".git"), { recursive: true });
+    await mkdir(join(home, "plain"));
+    await writeFile(file(), JSON.stringify({ projects: { [home]: { hasTrustDialogAccepted: true } } }));
+    const check = await fileTrust().checker(home);
+    expect(await check(join(home, "plain"))).toBe(true);
+    expect(await check(join(home, "repo"))).toBe(false);
   });
 });
 
@@ -74,7 +95,7 @@ describe("add", () => {
     expect(doc.projects["/opt/app"].hasTrustDialogAccepted).toBe(true);
     expect((await stat(file())).mode & 0o777).toBe(0o600);
     expect(calls).toEqual([[1234, 5678]]);
-    expect((await fileTrust().checker(home))("/opt/app/sub")).toBe(true);
+    expect(await (await fileTrust().checker(home))("/opt/app/sub")).toBe(true);
   });
 
   test("keeps other keys and the file mode", async () => {
@@ -181,7 +202,7 @@ describe("add", () => {
     const store = fileTrust({ chown: async () => {} });
     await Promise.all(["/a", "/b", "/c", "/d"].map((item) => store.add({ home, uid: 1, gid: 1 }, item)));
     const check = await store.checker(home);
-    expect(["/a", "/b", "/c", "/d"].map(check)).toEqual([true, true, true, true]);
+    for (const item of ["/a", "/b", "/c", "/d"]) expect(await check(item)).toBe(true);
   });
 });
 
@@ -215,7 +236,7 @@ describe("a .claude.json that is not a regular file", () => {
     const text = JSON.stringify({ secret: "s", projects: { "/opt": { hasTrustDialogAccepted: true } } });
     await writeFile(target, text);
     await symlink(target, file());
-    expect((await fileTrust().checker(home))("/opt")).toBe(false);
+    expect(await (await fileTrust().checker(home))("/opt")).toBe(false);
     const err = await expectRefused();
     expect(err.message).toContain("symlink");
     expect(await readlink(file())).toBe(target);
@@ -233,7 +254,7 @@ describe("a .claude.json that is not a regular file", () => {
       return;
     } // the temp dirs are on different file systems
 
-    expect((await fileTrust().checker(home))("/opt")).toBe(false);
+    expect(await (await fileTrust().checker(home))("/opt")).toBe(false);
     const err = await expectRefused();
     expect(err.message).toContain("more than one link");
     expect(await readFile(target, "utf8")).toBe(text);
@@ -242,7 +263,7 @@ describe("a .claude.json that is not a regular file", () => {
 
   test("a symlink to /dev/zero is refused without reading it", async () => {
     await symlink("/dev/zero", file());
-    expect((await fileTrust().checker(home))("/opt")).toBe(false);
+    expect(await (await fileTrust().checker(home))("/opt")).toBe(false);
     await expectRefused();
     expect(await readlink(file())).toBe("/dev/zero");
   }, 2000);
@@ -251,7 +272,7 @@ describe("a .claude.json that is not a regular file", () => {
     const mkfifo = Bun.which("mkfifo");
     if (!mkfifo) return; // no mkfifo on this system: nothing to test
     expect(Bun.spawnSync([mkfifo, file()]).exitCode).toBe(0);
-    expect((await fileTrust().checker(home))("/opt")).toBe(false);
+    expect(await (await fileTrust().checker(home))("/opt")).toBe(false);
     const err = await expectRefused();
     expect(err.message).toContain("not a regular file");
     expect((await stat(file())).isFIFO()).toBe(true);
@@ -259,7 +280,7 @@ describe("a .claude.json that is not a regular file", () => {
 
   test("a directory is refused", async () => {
     await (await import("node:fs/promises")).mkdir(file());
-    expect((await fileTrust().checker(home))("/opt")).toBe(false);
+    expect(await (await fileTrust().checker(home))("/opt")).toBe(false);
     const err = await expectRefused();
     expect(err.message).toContain("not a regular file");
   });
@@ -270,7 +291,7 @@ describe("a .claude.json that is not a regular file", () => {
       pad: "x".repeat(1024 * 1024),
     });
     await writeFile(file(), text);
-    expect((await fileTrust().checker(home))("/opt")).toBe(false);
+    expect(await (await fileTrust().checker(home))("/opt")).toBe(false);
     const err = await expectRefused();
     expect(err.message).toContain("too large");
     expect(await readFile(file(), "utf8")).toBe(text);

@@ -1,34 +1,14 @@
 import type { FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isTrustCovered } from "../../instances";
 import type { TrustOwner, TrustStore } from "../../instances";
 import { HttpError } from "../../shared/HttpError";
 import { KeyedQueue } from "../../shared/KeyedQueue";
-import { hasOwn } from "../../shared/requests";
+import { isObject } from "../../shared/requests";
 import { FileConflict, FileRefused, readUserFile, writeUserFile } from "../../shared/safefile";
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Whether the entry of this folder itself says that the trust dialog was accepted. */
-function acceptsTrust(projects: Record<string, unknown>, folder: string): boolean {
-  if (!hasOwn(projects, folder)) return false;
-  const project = projects[folder];
-  return isObject(project) && project.hasTrustDialogAccepted === true;
-}
-
-export function isTrustedIn(doc: unknown, absPath: string): boolean {
-  if (!isObject(doc) || !isObject(doc.projects)) return false;
-  const projects = doc.projects;
-  let current = absPath;
-
-  for (;;) {
-    if (acceptsTrust(projects, current)) return true;
-    const parent = dirname(current);
-    if (parent === current) return false;
-    current = parent;
-  }
-}
+/** Whether the `.claude.json` document trusts the folder. Its keys are the real paths. */
+export const isTrustedIn = (doc: unknown, absPath: string): Promise<boolean> => isTrustCovered(doc, absPath, dirname);
 
 type ReadResult =
   | { kind: "missing" }

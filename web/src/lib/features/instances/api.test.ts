@@ -94,4 +94,7 @@ test("updateInstanceSettings PATCHes the patch, restartInstance POSTs restart", 
   await restartInstance("local", "x");
   expect(calls[1]!.url).toBe("/api/hosts/local/instances/x/restart");
   expect(calls[1]!.init?.method).toBe("POST");
+  expect(calls[1]!.init?.body).toBeUndefined();
+  await restartInstance("local", "x", true);
+  expect(JSON.parse(String(calls[2]!.init?.body))).toEqual({ addTrust: true });
 });

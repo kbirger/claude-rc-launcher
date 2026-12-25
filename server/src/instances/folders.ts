@@ -8,6 +8,7 @@ import { adoptNewDir } from "./ownedir";
 import type { AdoptDir } from "./ownedir";
 import { repoKind } from "./repokind";
 import type { RepoKind } from "./repokind";
+import type { TrustCheck } from "./trustcover";
 
 export interface DirEntry {
   name: string;
@@ -18,6 +19,8 @@ export interface DirEntry {
 export interface DirListing {
   path: string;
   parent: string | null;
+  /** The trust of the listed folder itself. The roots view has none. */
+  trusted?: boolean;
   dirs: DirEntry[];
 }
 
@@ -61,7 +64,7 @@ function sameDir(path: string, right: string): boolean {
 
 /** What `listDirs` may use besides the folder: a trust check, and a way to tell the kind of a folder. */
 export interface ListDirsOptions {
-  trusted?: (absPath: string) => boolean;
+  trusted?: TrustCheck;
   classify?: (absPath: string) => Promise<RepoKind | undefined>;
 }
 
@@ -71,9 +74,18 @@ interface Candidate {
   real: string;
 }
 
-function rootEntries(realRootPaths: string[], trusted?: (absPath: string) => boolean): DirEntry[] {
-  return realRootPaths.map((realRoot) =>
-    trusted ? { name: realRoot, path: realRoot, trusted: trusted(realRoot) } : { name: realRoot, path: realRoot },
+/** The `trusted` field of a folder, or no field without a trust check. */
+async function trustField(real: string, trusted: TrustCheck | undefined): Promise<{ trusted?: boolean }> {
+  return trusted ? { trusted: await trusted(real) } : {};
+}
+
+function rootEntries(realRootPaths: string[], trusted?: TrustCheck): Promise<DirEntry[]> {
+  return Promise.all(
+    realRootPaths.map(async (realRoot) => ({
+      name: realRoot,
+      path: realRoot,
+      ...(await trustField(realRoot, trusted)),
+    })),
   );
 }
 
@@ -106,7 +118,7 @@ async function listCandidates(
   resolved: string,
   roots: string[],
   showHidden: boolean,
-  trusted?: (absPath: string) => boolean,
+  trusted?: TrustCheck,
 ): Promise<Candidate[]> {
   const candidates: Candidate[] = [];
 
@@ -115,10 +127,7 @@ async function listCandidates(
     const full = join(resolved, dirent.name);
     const real = await realPathOf(dirent, full, roots);
     if (real === undefined) continue;
-    const entry: DirEntry = trusted
-      ? { name: dirent.name, path: full, trusted: trusted(real) }
-      : { name: dirent.name, path: full };
-    candidates.push({ entry, real });
+    candidates.push({ entry: { name: dirent.name, path: full, ...(await trustField(real, trusted)) }, real });
   }
 
   return candidates;
@@ -153,7 +162,7 @@ export async function listDirs(
   const { trusted, classify = repoKind } = options;
 
   if (path === undefined) {
-    return { path: "", parent: null, dirs: rootEntries(await realRoots(roots), trusted) };
+    return { path: "", parent: null, dirs: await rootEntries(await realRoots(roots), trusted) };
   }
 
   const resolved = await resolveChecked(path, roots);
@@ -161,7 +170,8 @@ export async function listDirs(
   await addKinds(candidates, classify);
   const dirs = candidates.map((candidate) => candidate.entry).sort(byName);
   const isRoot = (await realRoots(roots)).some((realRoot) => sameDir(realRoot, resolved));
-  return { path: resolved, parent: isRoot ? null : dirname(resolved), dirs };
+  const parent = isRoot ? null : dirname(resolved);
+  return { path: resolved, parent, ...(await trustField(resolved, trusted)), dirs };
 }
 
 const BAD_NAME = /[^\P{Cc}\u0080-\u009f]|[/\\]/u;

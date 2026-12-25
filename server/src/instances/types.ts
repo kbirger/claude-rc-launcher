@@ -1,6 +1,7 @@
 import type { Identity } from "../shared/asuser";
 import type { SystemUser } from "../shared/users";
 import type { InstanceSettings, SettingsPatch } from "./settings";
+import type { TrustCheck } from "./trustcover";
 import type { Instance as ContractInstance } from "#contracts/instances";
 
 /** An instance of this node: its settings, when present, have every field. */
@@ -43,8 +44,11 @@ export interface Instances {
     settings?: SettingsPatch;
   }): Promise<Instance>;
   stop(id: string): Promise<void>;
-  /** Restarts the instance with its current settings. Not every backend has it. */
-  restart?(id: string): Promise<void>;
+  /**
+   * Restarts the instance with its current settings. Not every backend has it. `claude` refuses to start in a folder that
+   * is not trusted, so such a restart throws 428 and stops nothing, or first trusts the folder when `addTrust` is set.
+   */
+  restart?(id: string, addTrust?: boolean): Promise<void>;
   /**
    * Changes the settings and restarts the instance. If the instance does not stay up, the old settings come back
    * and the call throws 409 with `code` and the old `settings`. A patch equal to the current settings does nothing.
@@ -56,7 +60,7 @@ export interface Instances {
   resume?(id: string): Promise<void>;
   logs(id: string, lines: number): Promise<string>;
   users(): Promise<UsersInfo>;
-  trustFilter(user?: string): Promise<(absPath: string) => boolean>;
+  trustFilter(user?: string): Promise<TrustCheck>;
   dirOwnerFor(user?: string): Promise<{ uid: number; gid: number } | undefined>;
   /** The instance folder and the home of the user it runs as: where its Claude transcripts live. */
   claudeHome?(id: string): Promise<{
@@ -83,7 +87,7 @@ export interface Instances {
 export type TrustOwner = Pick<SystemUser, "home"> & { uid?: number; gid?: number };
 
 export interface TrustStore {
-  checker(home: string): Promise<(absPath: string) => boolean>;
+  checker(home: string): Promise<TrustCheck>;
   /**
    * uid/gid are the owner of the written file (new or replaced); undefined when the user is not in passwd
    * (the file is then not chowned). A `.claude.json` that is a symlink, a hard link or not a regular file is refused.

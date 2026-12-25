@@ -260,15 +260,25 @@
         {#if model.trustPrompt}
           <Alert.Root>
             <Alert.Description class="[overflow-wrap:anywhere]">
-              <code>{model.trustPrompt.path}</code> is not trusted for <code>{model.trustPrompt.user}</code>.
+              Claude Code does not yet trust <code>{model.trustPrompt.path}</code>
+              {#if model.trustPrompt.user}
+                for <code>{model.trustPrompt.user}</code>
+              {/if}
+              on this node. Files in a trusted folder can run code without asking.
             </Alert.Description>
             <div class="flex gap-2 pt-1">
               <Button size="touch" disabled={model.needsAck} onclick={() => model.start(true)}>Trust and start</Button>
-              <Button variant="outline" size="touch" onclick={() => model.cancelTrust()}>Cancel</Button>
+              {#if model.canCancelTrust}
+                <Button variant="outline" size="touch" onclick={() => model.cancelTrust()}>Cancel</Button>
+              {/if}
             </div>
           </Alert.Root>
         {/if}
-        <Button size="touch" disabled={model.atTop || model.needsAck} onclick={() => model.start()}>Start here</Button>
+        {#if model.canStartPlain}
+          <Button size="touch" disabled={model.atTop || model.needsAck} onclick={() => model.start()}>
+            Start here
+          </Button>
+        {/if}
       </div>
     {/if}
   </Dialog.Content>

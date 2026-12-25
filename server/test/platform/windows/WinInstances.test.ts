@@ -1373,6 +1373,20 @@ describe("instance settings", () => {
     expect((await winInstances.list())[0].state).toBe("active");
   });
 
+  test("restart in an untrusted folder is 428 and kills nothing, and addTrust trusts it first", async () => {
+    const winInstances = make();
+    const inst = await winInstances.start({ path: P1 });
+    trustedPaths.delete(P1); // the entry went away
+    const refused = await rejectionOf(winInstances.restart(inst.id), HttpError);
+    expect(refused.status).toBe(428);
+    expect(refused.extra).toEqual({ code: "untrusted", user: "svc", path: P1 });
+    expect(killed).toEqual([]);
+    expect(procs).toHaveLength(1);
+    await winInstances.restart(inst.id, true);
+    expect(trustAdds).toEqual([P1]);
+    expect(procs).toHaveLength(2);
+  });
+
   test("restart: an unknown id is 404 and a kill that fails is 500", async () => {
     const winInstances = make();
     expect(await status(winInstances.restart("0".repeat(12)))).toBe(404);

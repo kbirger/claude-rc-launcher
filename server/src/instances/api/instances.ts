@@ -5,6 +5,7 @@ import {
   instanceSettings,
   listInstances,
   patchInstance,
+  restartInstance,
   startInstance,
   stopInstance,
 } from "./handlers/instances";
@@ -34,9 +35,11 @@ export function instancesApi(options: InstancesApiOptions): Hono<{ Variables: In
   hono.post("/instances", startInstance);
   hono.delete("/instances/:id", stopInstance);
 
-  for (const action of ["pause", "resume", "restart"] as const) {
+  for (const action of ["pause", "resume"] as const) {
     hono.post(`/instances/:id/${action}`, instanceAction(action));
   }
+
+  hono.post("/instances/:id/restart", restartInstance);
 
   hono.get("/instance-settings", instanceSettings);
   hono.patch("/instances/:id", patchInstance);

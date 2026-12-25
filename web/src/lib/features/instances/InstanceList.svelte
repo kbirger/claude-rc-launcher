@@ -118,7 +118,18 @@
       title: `Restart ${instance.name}?`,
       body: body + warn,
       label: "Restart",
-      run: () => model.restart(instance.id),
+      run: () => model.restart(instance.id, { onUntrusted: ({ path, user }) => askTrust(instance, path, user) }),
+    };
+  }
+
+  // Claude Code refuses to start in a folder that is not trusted, for example after its trust entry went away.
+  function askTrust(instance: Instance, path: string, user: string) {
+    const forUser = user ? ` for ${user}` : "";
+    ask = {
+      title: `Trust the folder of ${instance.name}?`,
+      body: `Claude Code does not trust ${path || instance.path}${forUser}, so it cannot start there. Files in a trusted folder can run code without asking.`,
+      label: "Trust and restart",
+      run: () => model.restart(instance.id, { addTrust: true }),
     };
   }
 

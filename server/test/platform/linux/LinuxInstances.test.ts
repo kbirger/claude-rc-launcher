@@ -857,6 +857,22 @@ describe("start with settings", () => {
 });
 
 describe("restart", () => {
+  test("restart in an untrusted folder is 428 and restarts nothing, and addTrust trusts it for the user first", async () => {
+    trustLog = [];
+    addFail = null;
+    trusted = new Set(["/srv/a"]);
+    const { id } = await tsvc().start({ path: "/srv/a", user: "alice" });
+    trusted.clear(); // the entry went away
+    trustLog = [];
+    calls.length = 0;
+    const refused = await caught(tsvc().restart(id));
+    expect(refused.status).toBe(428);
+    expect(refused.extra).toEqual({ code: "untrusted", user: "alice", path: "/srv/a" });
+    expect(calls.some((call) => call.args[0] === "restart")).toBe(false);
+    await tsvc().restart(id, true);
+    expect(trustLog).toEqual(["check /home/alice", "check /home/alice", "add /home/alice 1000 1001 /srv/a"]);
+    expect(calls.some((call) => call.args[0] === "restart")).toBe(true);
+  });
   test("restart is systemctl restart and an unmanaged id is 404", async () => {
     const id = await seed("/srv/a");
     await svc().restart(id);

@@ -142,7 +142,7 @@ Tap "+ New". The "New instance" dialog opens.
 4. Optionally, type a name for the instance. The default name is `instance.name_prefix` of the host, followed by the folder name.
 5. Tap "Start here".
 
-The icon before each folder tells you what it is: a plain folder, a git repository with no GitHub remote, or a GitHub repository. A gray folder with a lock is not trusted by Claude Code for the selected user. You can still select it. The dialog then asks you before it adds the folder to the trust list. Read [Trusted folders and the run-as user](configuration.md#trusted-folders-and-the-run-as-user).
+The icon before each folder tells you what it is: a plain folder, a git repository with no GitHub remote, or a GitHub repository. A gray folder with a lock is not trusted by Claude Code for the selected user. You can still open it. The dialog then asks at once if you trust the folder, and "Trust and start" adds it to the trust list and starts the instance. Read [Trusted folders and the run-as user](configuration.md#trusted-folders-and-the-run-as-user).
 
 The dialog also has the settings of the instance. Read [Instance settings](#instance-settings).
 

@@ -83,6 +83,10 @@ export const updateInstanceSettings = (host: string, id: string, patch: Settings
     `${hostUrl(host)}/instances/${encodeURIComponent(id)}`,
     patch,
   );
-/** Restarts one instance with its current settings. */
-export const restartInstance = (host: string, id: string) =>
-  request<void>("POST", `${hostUrl(host)}/instances/${encodeURIComponent(id)}/restart`);
+/** Restarts one instance with its current settings. An untrusted folder answers 428, unless `addTrust` trusts it first. */
+export const restartInstance = (host: string, id: string, addTrust = false) =>
+  request<void>(
+    "POST",
+    `${hostUrl(host)}/instances/${encodeURIComponent(id)}/restart`,
+    addTrust ? { addTrust: true } : undefined,
+  );
