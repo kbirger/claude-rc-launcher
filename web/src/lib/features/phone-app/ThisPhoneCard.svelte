@@ -5,8 +5,17 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { resolve } from "$app/paths";
-  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { authentikApproves, DEVICES_KEY, devicesQuery, pendingAddOf } from "../sudo/devices";
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { hostsQuery } from "../hosts";
+  import {
+    authentikApproves,
+    catchUpMutation,
+    DEVICES_KEY,
+    devicesQuery,
+    missingOf,
+    pendingAddOf,
+    type DeviceChange,
+  } from "../sudo/devices";
   import { ThisPhoneModel, type ThisPhoneShell } from "./thisphone.svelte";
 
   // Inside the app shell, the Phone app page is about this phone: whether it approves SSH requests and sudo commands,
@@ -20,9 +29,27 @@
   const uid = $props.id();
   const client = useQueryClient();
   const sudoPending = $derived(model.status?.sudoPending === true || model.enrolled !== undefined);
-  const devices = createQuery(() => ({ ...devicesQuery(), enabled: sudoPending }));
+  // A signer phone reads the devices too: a node that got sudo devices later may miss it (catch-up).
+  const devices = createQuery(() => ({
+    ...devicesQuery(),
+    enabled: sudoPending || model.status?.sudoSigner === true,
+  }));
+  const hosts = createQuery(() => ({ ...hostsQuery(), enabled: model.status?.sudoSigner === true }));
+  const catchUp = createMutation(() => catchUpMutation(client));
   const add = $derived(pendingAddOf(devices.data, model.status?.kid));
-  const byAuthentik = $derived(add !== undefined && authentikApproves(add, devices.data?.nodes));
+  const missing = $derived(missingOf(devices.data, model.status?.kid));
+  const namesOf = (ids: string[]) => ids.map((id) => hosts.data?.find((host) => host.id === id)?.name || id).join(", ");
+
+  /** Asks the hub to add this phone to the nodes that miss it. The add then waits for one approval. */
+  async function addToMissing() {
+    model.problem = "";
+
+    try {
+      await catchUp.mutateAsync(missing.kid);
+    } catch (error) {
+      model.problem = error instanceof Error ? error.message : "The change failed.";
+    }
+  }
 
   $effect(() => {
     void model.load();
@@ -38,6 +65,28 @@
     await client.invalidateQueries({ queryKey: DEVICES_KEY });
   }
 </script>
+
+{#snippet approval(change: DeviceChange)}
+  {#if authentikApproves(change, devices.data?.nodes)}
+    <p data-sudo-step="authentik">
+      One more step: approve this phone with your authentik passkey. It opens in Chrome and comes back here.
+    </p>
+    {#if change.shortFingerprint}
+      <p class="text-muted-foreground">Authentik shows this fingerprint. Approve only if it matches:</p>
+      <p data-fingerprint class="font-mono font-semibold">{change.shortFingerprint}</p>
+    {/if}
+    <div>
+      <Button size="touch" disabled={model.busy} onclick={() => void approveAdd(change.id)}>
+        Approve with authentik
+      </Button>
+    </div>
+  {:else}
+    <p data-sudo-step="phone">
+      One more step: approve this phone on
+      <a class="underline" href={resolve("/access")}>Access requests</a> with a phone that already approves sudo.
+    </p>
+  {/if}
+{/snippet}
 
 <Card.Root data-this-phone>
   <Card.Header>
@@ -64,25 +113,30 @@
         <div class="grid gap-2 text-sm" data-phone-sudo>
           {#if status.sudoSigner}
             <p>This phone approves sudo commands too, with the same key.</p>
-          {:else if sudoPending}
-            {#if add && byAuthentik}
-              <p data-sudo-step="authentik">
-                One more step: approve this phone with your authentik passkey. It opens in Chrome and comes back here.
-              </p>
-              {#if add.shortFingerprint}
-                <p class="text-muted-foreground">Authentik shows this fingerprint. Approve only if it matches:</p>
-                <p data-fingerprint class="font-mono font-semibold">{add.shortFingerprint}</p>
-              {/if}
+            {#if add}
+              {@render approval(add)}
+            {:else if missing.hosts.length > 0}
+              <p data-sudo-missing>{namesOf(missing.hosts)} does not trust this phone yet.</p>
               <div>
-                <Button size="touch" disabled={model.busy} onclick={() => void approveAdd(add.id)}>
-                  Approve with authentik
+                <Button
+                  variant="outline"
+                  size="touch"
+                  disabled={model.busy || catchUp.isPending}
+                  onclick={() => void addToMissing()}
+                >
+                  Add to {namesOf(missing.hosts)}
                 </Button>
               </div>
-            {:else if add}
-              <p data-sudo-step="phone">
-                One more step: approve this phone on
-                <a class="underline" href={resolve("/access")}>Access requests</a> with a phone that already approves sudo.
+            {/if}
+            {#if missing.unapprovable.length > 0}
+              <p class="text-muted-foreground" data-sudo-unapprovable>
+                {namesOf(missing.unapprovable)} trusts nothing that could approve this phone. Pin it there with the install
+                options of sudo.
               </p>
+            {/if}
+          {:else if sudoPending}
+            {#if add}
+              {@render approval(add)}
             {:else if devices.isPending}
               <p class="text-muted-foreground">Loading the approval...</p>
             {:else}

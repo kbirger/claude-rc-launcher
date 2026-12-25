@@ -9,8 +9,16 @@
   import ConfirmDialog, { type Ask } from "../../../shared/ui/ConfirmDialog.svelte";
   import { appShell } from "../../../shared/appshell";
   import { hostsQuery } from "../../hosts";
-  import { hasOpenChange, nodeRows, pendingChanges, pinnedDevices, pinnedNodeNames, shortOf } from "./devices.svelte";
-  import { DEVICES_POLL_MS, devicesQuery, removeDeviceMutation } from "./queries";
+  import {
+    hasOpenChange,
+    missingOf,
+    nodeRows,
+    pendingChanges,
+    pinnedDevices,
+    pinnedNodeNames,
+    shortOf,
+  } from "./devices.svelte";
+  import { catchUpMutation, DEVICES_POLL_MS, devicesQuery, removeDeviceMutation } from "./queries";
   import type { EnrolledDevice, PinnedDevice } from "./api";
 
   // The Sudo devices page (admin only): the phones that can approve sudo commands, what each node did with them, and
@@ -27,7 +35,19 @@
   }));
   const hosts = createQuery(() => ({ ...hostsQuery(), enabled: canAdmin }));
   const remove = createMutation(() => removeDeviceMutation(client));
+  const catchUp = createMutation(() => catchUpMutation(client));
   const hostName = (id: string) => hosts.data?.find((host) => host.id === id)?.name || id;
+  const namesOf = (ids: string[]) => ids.map(hostName).join(", ");
+
+  async function addToMissing(kid: string) {
+    problem = "";
+
+    try {
+      await catchUp.mutateAsync(kid);
+    } catch (error) {
+      problem = error instanceof Error ? error.message : "The change failed.";
+    }
+  }
   const waiting = $derived(pendingChanges(devices.data));
   let ask = $state<Ask | null>(null);
   // Inside the app shell: the device id of this phone's key, to mark its row.
@@ -123,7 +143,24 @@
                   </li>
                 {/each}
               </ul>
-              <div>
+              {@const missing = missingOf(devices.data, device.kid)}
+              {#if missing.unapprovable.length > 0}
+                <p class="text-sm text-muted-foreground" data-unapprovable>
+                  {namesOf(missing.unapprovable)} trusts nothing that could approve this phone. Pin it there with the install
+                  options of sudo.
+                </p>
+              {/if}
+              <div class="flex flex-wrap gap-2">
+                {#if missing.hosts.length > 0}
+                  <Button
+                    size="touch"
+                    data-catch-up
+                    disabled={catchUp.isPending}
+                    onclick={() => void addToMissing(device.kid)}
+                  >
+                    Add to {namesOf(missing.hosts)}
+                  </Button>
+                {/if}
                 <Button
                   variant="outline"
                   size="touch"

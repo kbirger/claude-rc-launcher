@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { HostClient } from "../../../src/hosts";
 import type { PushMessage } from "../../../src/push";
+import { CATCH_UP_BY } from "../../../src/sudo/hub/catchUp";
 import { canonicalChange, deviceId, fingerprint, publicKeyOf, shortFingerprint } from "../../../src/sudo/hub/change";
 import type { ChangeRequest, DeviceKey } from "../../../src/sudo/hub/change";
 import type { SignerSummary } from "../../../src/sudo/hub/SignerCache";
@@ -70,6 +71,10 @@ class TrackedStore extends SudoDeviceStore {
 
   override saveSigners(signers: Record<string, SignerSummary>): Promise<void> {
     return this.track(super.saveSigners(signers));
+  }
+
+  override saveDeclined(kid: string, hostIds: string[]): Promise<void> {
+    return this.track(super.saveDeclined(kid, hostIds));
   }
 
   /** Waits until no write is open, also the writes that the work of a finished write began. */
@@ -1155,5 +1160,132 @@ describe("SudoChangeService overview", () => {
     const [change] = rig.service.overview().changes;
     expect(change).toMatchObject({ op: "device-remove", device: { kid: KID } });
     expect(change).not.toHaveProperty("fingerprint");
+  });
+});
+
+describe("SudoChangeService catch-up of a node that got sudo devices later", () => {
+  const PIXEL = { kid: KID, name: "Pixel", approver: "alice", fingerprint: fingerprint(publicKeyOf(KEY)) };
+
+  /** A hub where `pi` took the add of the Pixel, and `win` had no sudo then. */
+  async function enrolledRig() {
+    const nodes: Record<string, FakeNode> = {
+      pi: { signers: { node: "pi", authentik: true, devices: [] } },
+      win: { signers: "none" },
+    };
+    const rig = await setup(nodes);
+    await rig.approve(await rig.service.beginAdd(addInput, "alice"));
+    nodes.pi.signers = { node: "pi", authentik: true, devices: [PIXEL] };
+    rig.bus.publish("host.online", { host: "pi" });
+    await rig.flush();
+
+    return { rig, nodes };
+  }
+
+  /** `win` comes online with sudo, with these signers. */
+  async function winOnline(
+    context: Awaited<ReturnType<typeof enrolledRig>>,
+    signers = { node: "win", authentik: true, devices: [] as unknown[] },
+  ) {
+    context.nodes.win.signers = signers;
+    context.rig.bus.publish("host.online", { host: "win" });
+    await context.rig.flush();
+  }
+
+  const catchUps = (rig: Awaited<ReturnType<typeof setup>>) =>
+    rig.service.changes().filter((record) => record.by === CATCH_UP_BY);
+
+  test("the hub begins an add of the enrolled device for only the node that misses it, with a push", async () => {
+    const context = await enrolledRig();
+    expect(catchUps(context.rig)).toEqual([]);
+    await winOnline(context);
+
+    const [change] = catchUps(context.rig);
+    expect(change).toMatchObject({ op: "device-add", state: "pending", nodes: ["win"], hosts: { win: "win" } });
+    expect(change.device).toMatchObject({ kid: KID, name: "Pixel", approver: "alice", key: KEY });
+    expect(context.rig.pushes.at(-1)).toMatchObject({ title: "Sudo device change", changeId: change.id });
+    expect(context.rig.service.overview().missing).toEqual([]);
+  });
+
+  test("the overview lists a node that misses a device and the hub has not asked for", async () => {
+    const context = await enrolledRig();
+    await winOnline(context);
+    const [change] = catchUps(context.rig);
+    await context.rig.service.deny(change.id, "alice");
+
+    expect(context.rig.service.overview().missing).toEqual([{ kid: KID, hosts: ["win"], unapprovable: [] }]);
+  });
+
+  test("a denied catch-up is not begun again, but the owner can still begin it", async () => {
+    const context = await enrolledRig();
+    await winOnline(context);
+    await context.rig.service.deny(catchUps(context.rig)[0].id, "alice");
+    context.rig.bus.publish("host.online", { host: "win" });
+    await context.rig.flush();
+
+    expect(catchUps(context.rig).map((record) => record.state)).toEqual(["denied"]);
+    expect(context.rig.store.declined()).toEqual({ [KID]: ["win"] });
+    const manual = await context.rig.service.beginCatchUp(KID, "alice");
+    expect(manual).toMatchObject({ by: "alice", nodes: ["win"] });
+  });
+
+  test("a catch-up that nobody answers counts as turned down when it expires", async () => {
+    const context = await enrolledRig();
+    await winOnline(context);
+    await context.rig.advance(2 * DAY_MS);
+    context.rig.bus.publish("host.online", { host: "win" });
+    await context.rig.flush();
+
+    expect(catchUps(context.rig).map((record) => record.state)).toEqual(["expired"]);
+    expect(context.rig.store.declined()).toEqual({ [KID]: ["win"] });
+  });
+
+  test("a node with no signer that could approve the add gets no catch-up and is listed as unapprovable", async () => {
+    const context = await enrolledRig();
+    await winOnline(context, { node: "win", authentik: false, devices: [] });
+
+    expect(catchUps(context.rig)).toEqual([]);
+    expect(context.rig.service.overview().missing).toEqual([{ kid: KID, hosts: [], unapprovable: ["win"] }]);
+    expect(await refusalOf(context.rig.service.beginCatchUp(KID, "alice"))).toBe(
+      "no node that can approve it misses this device",
+    );
+  });
+
+  test("a node that trusts another device can be caught up without authentik", async () => {
+    const other = { kid: "d-00000000000000aa", name: "Old", approver: "alice", fingerprint: "e" };
+    const context = await enrolledRig();
+    await winOnline(context, { node: "win", authentik: false, devices: [other] });
+
+    expect(catchUps(context.rig)).toMatchObject([{ nodes: ["win"] }]);
+  });
+
+  test("a node that still waits for the approved add gets no second add", async () => {
+    const nodes: Record<string, FakeNode> = {
+      pi: { signers: { node: "pi", authentik: true, devices: [] } },
+      win: { signers: { node: "win", authentik: true, devices: [] }, applyStatus: 503, apply: { error: "busy" } },
+    };
+    const rig = await setup(nodes);
+    await rig.approve(await rig.service.beginAdd(addInput, "alice"));
+    nodes.pi.signers = { node: "pi", authentik: true, devices: [PIXEL] };
+    rig.bus.publish("host.online", { host: "pi" });
+    rig.bus.publish("host.online", { host: "win" });
+    await rig.flush();
+
+    expect(catchUps(rig)).toEqual([]);
+    expect(rig.service.overview().missing).toEqual([]);
+  });
+
+  test("the owner's catch-up is refused for a device that the hub has not added", async () => {
+    const rig = await setup({ pi: { signers: { node: "pi", authentik: true, devices: [] } } });
+
+    expect(await refusalOf(rig.service.beginCatchUp(KID, "alice"))).toBe("the hub has not added this device");
+  });
+
+  test("a removed device forgets its turned-down catch-ups", async () => {
+    const context = await enrolledRig();
+    await winOnline(context);
+    await context.rig.service.deny(catchUps(context.rig)[0].id, "alice");
+    await context.rig.approve(await context.rig.service.beginRemove(KID, "alice"));
+
+    expect(context.rig.store.declined()).toEqual({});
   });
 });

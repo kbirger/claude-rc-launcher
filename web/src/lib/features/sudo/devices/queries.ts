@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/svelte-query";
 import { SUDO_KEY } from "../queries";
-import { denyChange, listDevices, removeDevice } from "./api";
+import { catchUpDevice, denyChange, listDevices, removeDevice } from "./api";
 
 export const DEVICES_KEY = ["sudo", "devices"] as const;
 /** How often a page reads the devices while a change waits for approval or delivery. */
@@ -21,6 +21,12 @@ const refresh = (client: QueryClient) => () =>
 export const removeDeviceMutation = (client: QueryClient) => ({
   mutationKey: [...DEVICES_KEY, "remove"] as const,
   mutationFn: (kid: string) => removeDevice(kid),
+  onSettled: refresh(client),
+});
+
+export const catchUpMutation = (client: QueryClient) => ({
+  mutationKey: [...DEVICES_KEY, "catch-up"] as const,
+  mutationFn: (kid: string) => catchUpDevice(kid),
   onSettled: refresh(client),
 });
 

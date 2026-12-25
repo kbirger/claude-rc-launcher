@@ -197,6 +197,7 @@ const RULES: Rule[] = [
     "/sudo/requests/:id/deny",
     "/sudo/requests/:id/device-ticket",
     "/sudo/devices",
+    "/sudo/devices/:kid/catch-up",
     "/sudo/devices/changes/:id/device-ticket",
     "/sudo/devices/changes/:id/deny",
   ]),

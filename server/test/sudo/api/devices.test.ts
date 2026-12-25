@@ -9,7 +9,9 @@ import {
   ChangeRefused,
   NO_SUDO_NODES,
   NO_SUCH_CHANGE,
+  NOT_ENROLLED,
   NOT_FOR_THIS_CHANGE,
+  NOTHING_MISSING,
   UNKNOWN_CHANGE,
 } from "../../../src/sudo/hub/SudoChangeService";
 import type { AddInput, SudoChangeService } from "../../../src/sudo/hub/SudoChangeService";
@@ -92,6 +94,7 @@ const APPROVE_ERRORS: Partial<Record<string, string>> = {
 interface Fake {
   adds: { input: AddInput; by: string }[];
   removes: { kid: string; by: string }[];
+  catchUps: { kid: string; by: string }[];
   approvals: { id: string; ticket: string; source?: string }[];
   denies: { id: string; by: string }[];
 }
@@ -113,6 +116,13 @@ function fakeChanges(fake: Fake): SudoChangeService {
       return refusal === undefined
         ? Promise.resolve(storedChange("device-add"))
         : Promise.reject(new ChangeRefused(refusal));
+    },
+    beginCatchUp: (kid: string, by: string) => {
+      fake.catchUps.push({ kid, by });
+      if (kid === KID) return Promise.resolve(storedChange("device-add"));
+      if (kid === LAST_KID) return Promise.reject(new ChangeRefused(NOTHING_MISSING));
+
+      return Promise.reject(new ChangeRefused(NOT_ENROLLED));
     },
     beginRemove: (kid: string, by: string) => {
       fake.removes.push({ kid, by });
@@ -138,7 +148,7 @@ function fakeChanges(fake: Fake): SudoChangeService {
 }
 
 function setup() {
-  const fake: Fake = { adds: [], removes: [], approvals: [], denies: [] };
+  const fake: Fake = { adds: [], removes: [], catchUps: [], approvals: [], denies: [] };
   const sudo = { listen: () => () => {}, list: () => [], requests: () => [] } as unknown as SudoService;
 
   const build = (withService: boolean) =>
@@ -180,6 +190,7 @@ const ROUTES: [string, string, unknown][] = [
   ["GET", "/api/sudo/devices", undefined],
   ["POST", "/api/sudo/devices", { name: "Pixel", key: KEY }],
   ["DELETE", `/api/sudo/devices/${KID}`, undefined],
+  ["POST", `/api/sudo/devices/${KID}/catch-up`, undefined],
   ["POST", "/api/sudo/devices/changes/c1/device-ticket", { ticket: "a.b.c" }],
   ["POST", "/api/sudo/devices/changes/c1/deny", undefined],
 ];
@@ -190,7 +201,7 @@ describe("sudo device routes: roles", () => {
 
     for (const role of ["read", "write"]) expect((await app.request(url, send(method, role, body))).status).toBe(403);
 
-    expect(fake).toEqual({ adds: [], removes: [], approvals: [], denies: [] });
+    expect(fake).toEqual({ adds: [], removes: [], catchUps: [], approvals: [], denies: [] });
   });
 
   test.each(ROUTES)("%s %s is on the CLI API too", async (method, url, body) => {
@@ -301,6 +312,26 @@ describe("DELETE /api/sudo/devices/:kid", () => {
     const res = await app.request("/api/sudo/devices/nope", send("DELETE", "admin"));
     expect(res.status).toBe(400);
     expect(await errorOf(res)).toBe("not a device id");
+  });
+});
+
+describe("POST /api/sudo/devices/:kid/catch-up", () => {
+  test("begins an add for the nodes that miss the device: 201 with the change and no ticket", async () => {
+    const { app, fake } = setup();
+    const res = await app.request(`/api/sudo/devices/${KID}/catch-up`, send("POST", "admin"));
+
+    expect(res.status).toBe(201);
+    expect(JSON.stringify(await res.json())).not.toContain(TICKET);
+    expect(fake.catchUps).toEqual([{ kid: KID, by: "ann" }]);
+  });
+
+  test("a device that no node misses gives 409, and one the hub has not added gives 404", async () => {
+    const { app } = setup();
+    const none = await app.request(`/api/sudo/devices/${LAST_KID}/catch-up`, send("POST", "admin"));
+    const unknown = await app.request("/api/sudo/devices/d-0000000000000001/catch-up", send("POST", "admin"));
+
+    expect([none.status, await errorOf(none)]).toEqual([409, NOTHING_MISSING]);
+    expect([unknown.status, await errorOf(unknown)]).toEqual([404, NOT_ENROLLED]);
   });
 });
 
