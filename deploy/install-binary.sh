@@ -621,16 +621,16 @@ fi
 
 # Readiness: no placeholders left in config.toml, plus the auth material the role needs.
 MISSING=()
-# The lines of the config that still hold a placeholder, each as "line <number>: <text>". Comments are cut off first,
+# The lines of the config that still hold a placeholder, each as an indented "line <number>: <text>". Comments are cut off first,
 # also those after a value. A # inside quotes is not a comment.
 placeholder_lines() {
   sed -E "s/^(([^\"'#]|\"[^\"]*\"|'[^']*')*)#.*$/\1/; s/[[:space:]]+$//" "$CONF" |
     { grep -nE 'example\.com|replace-with' || true; } |
-    sed -E 's/^([0-9]+):[[:space:]]*/line \1: /'
+    sed -E 's/^([0-9]+):[[:space:]]*/      line \1: /'
 }
 PLACEHOLDERS=$(placeholder_lines)
 if [ -n "$PLACEHOLDERS" ]; then
-  MISSING+=("placeholder values in $CONF:"$'\n'"$(sed 's/^/      /' <<< "$PLACEHOLDERS")")
+  MISSING+=("placeholder values in $CONF:"$'\n'"$PLACEHOLDERS")
 fi
 if [ "$NODE" -eq 1 ]; then
   if ! grep -qE '^\[\[node_auth\.(hub_key|secret)\]\]' "$CONF"; then
