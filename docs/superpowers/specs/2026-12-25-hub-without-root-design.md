@@ -131,7 +131,8 @@ sudo deploy/install-binary.sh --service --node --create-user <name> <binary>
 are refused.
 
 A new account gets its own group, a home with mode 700, a locked password and no other group: no `sudo`, `docker` or
-`lxd`. A hub account is a system account without a login shell. A node account gets `/bin/bash`, because sessions run
+`lxd`. A hub account is a system account without a login shell, with a user number that no running process has, because
+a container without user namespaces shares the user numbers of the machine. A node account gets `/bin/bash`, because sessions run
 commands in it. After the setup, the owner signs in to Claude once as the node account, and adds what the sessions
 need, such as Git and `gh` credentials.
 
@@ -163,7 +164,8 @@ breaking, and it needs a way to move an existing hub.
 
 ## Hand test
 
-Not done yet. On a machine with systemd: `--hub-only` for the hub, and `--node --user` or `--create-user` for the node. Then check:
+Done on aihub on 2026-12-26 with a temporary hub and node, except the login, a signed-in session, SSH requests of a session,
+a sudo approval and a real reboot. On a machine with systemd: `--hub-only` for the hub, and `--node --user` or `--create-user` for the node. Then check:
 
 - login;
 - sessions on the node of the same machine and on the other nodes;

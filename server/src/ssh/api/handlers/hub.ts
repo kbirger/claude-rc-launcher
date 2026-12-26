@@ -181,7 +181,8 @@ export const setNodeAccess: Route = async (context) => {
 export const listTargets: Route = (context) => context.json(context.var.sshTargets.list());
 
 export const addTarget: Route = async (context) => {
-  const target = await context.var.sshDomain.addTarget(parseNewTarget(await readObject(context)));
+  const input = parseNewTarget(await readObject(context), context.var.sshHostIds);
+  const target = await context.var.sshDomain.addTarget(input);
   return context.json(target, 201);
 };
 

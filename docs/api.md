@@ -236,7 +236,7 @@ The hub keeps the keys in a vault: each key is sealed to one vault key. Each unl
 
 - `GET /targets` has the role `write`. The answer is 200 with the list of targets.
 - A target has `id`, `address`, `port`, `account`, `systemType`, `nodes` and `state`. It can have `managedHost`, `keyFile`, `hostKey`, `keyFingerprint` and the provisioner fields.
-- `POST /targets` has the role `admin`. The body needs `id`, `account`, `systemType` and `nodes`. The `systemType` is `linux`, `windows`, `synology` or `dropbear`.
+- `POST /targets` has the role `admin`. The body needs `id`, `account`, `systemType` and `nodes`. A node that the hub does not know gets 400. A hub that runs no sessions does not know `local`. The `systemType` is `linux`, `windows`, `synology` or `dropbear`.
 - The body can have `managedHost`, `keyFile`, `address` and `port`. The default `port` is 22. A managed `linux` target without `keyFile` gets `authorized_keys.claude-rc`. The `keyFile` `authorized_keys` stores no key file. A target needs an `address`, or a `managedHost` from which the hub takes it.
 - For `managedHost` set to `local`, the hub cannot tell the address, so it uses the source address of `local`. Without one, the answer is 400.
 - The answer is 201 with the target. A bad body gets 400. An `id` that exists gets 409.
