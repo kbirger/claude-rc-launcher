@@ -141,6 +141,10 @@ What the command does not do:
 - **Root sessions.** Sessions that ran as root now run as the node account. Anything that needs root goes through
   `claude-rc sudo` with a phone approval.
 
+What a single-user node gives up, as in step 2: managed SSH keys install only into the node account's own
+`authorized_keys` (no longer into root's or another account's), the node cannot check the sshd configuration
+(`sshd -T`), and it skips client copies owned by root and the helper's update.
+
 ### 7. What changes for the code
 
 - `dependency-injection/hub.ts`: build the local parts only for `"embedded"`.
