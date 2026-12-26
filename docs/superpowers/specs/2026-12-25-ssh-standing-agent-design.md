@@ -109,11 +109,11 @@ made when the owner approves. The next connection then works at once. The skill 
 
 ## Decision 1: one standing agent per instance, next to today's grant agents
 
-Each instance with Allow SSH requests on gets one agent: a socket `<instance dir>/agent.sock` on Linux, a named pipe on
-Windows. On Linux the instance folder is the one that holds the control socket today: `/run/claude-rc-ssh/<instance>/` in system
-scope, `$XDG_RUNTIME_DIR/claude-rc-ssh/<instance>/` in user scope (PR 231). The node opens the socket with the control
-socket and closes it with it. The folder already has mode 700 and belongs to the instance user, so only that user and
-root can connect. That is the same rule as the control socket.
+Each instance with Allow SSH requests on gets one agent: a Unix socket on Linux, a named pipe on Windows. On Linux in
+system scope the socket is `/run/claude-rc-ssh/agents/<random hex>.sock` (see the hardening below). In user scope it is
+`<instance dir>/agent.sock`, where the instance folder is the one that holds the control socket today,
+`$XDG_RUNTIME_DIR/claude-rc-ssh/<instance>/` (PR 231). The node opens the socket with the control socket and closes it
+with it.
 
 The unit gets `SSH_AUTH_SOCK=<agent socket>`. A unit is written before the node knows whether the hub understands
 connection requests (Decision 5). So the socket always exists while SSH requests are on. Without a new hub it only
@@ -123,8 +123,21 @@ running instance only at its next restart. The node does not restart instances f
 **Which instance is calling.** The agent uses only the grants of its own instance, so it must know which instance
 connected. The protection is the same as for today's control channel on each platform:
 
-- **Linux:** the socket is in the instance folder. Only the instance user and root can open it. Two instances that run
-  as the same user can open each other's socket, as they can open each other's control socket today.
+- **Linux:** only the instance user and root can open the socket. Two instances that run as the same user can open
+  each other's socket, as they can open each other's control socket today.
+
+  **Hardening: names that cannot be listed.** In system scope, the socket does not go into the instance folder, which
+  its user can list. It goes into `/run/claude-rc-ssh/agents/`, which belongs to root with mode 711. The socket name is
+  128 random bits in hex, made new at each instance start. The socket belongs to the instance user with mode 600. A
+  process that knows the name can open it, and nobody but root can list the folder. So a session cannot find a
+  sibling's socket by guessing or by listing.
+
+  This only raises the bar. A session that runs as the same user can still find the name on purpose:
+  `/proc/net/unix` lists the path of every listening Unix socket to every user, and `/proc/<pid>/environ` of a
+  sibling holds its `SSH_AUTH_SOCK`. A private mount namespace would not help either: the same user reaches it through
+  `/proc/<pid>/root/`. In user scope, the node and the sessions share one account, so the account could change the mode
+  of its own folder. There the socket stays in the instance folder. Real isolation between instances needs separate
+  Unix users (the run-as policy of issue 229).
 - **Windows:** every instance runs as the service user, and every pipe has the same access list (SYSTEM and the
   service user). The control pipe tells instances apart by a token in `CLAUDE_RC_SSH_TOKEN`. An SSH client cannot send
   a token to an agent, so the pipe name does that job instead: each instance gets its own pipe,
@@ -371,6 +384,7 @@ What gets weaker:
 
 ## Tests
 
+- Linux system scope: the agents folder is root 711; each socket name is random and new at each start; the socket belongs to the instance user with mode 600.
 - Windows: each instance gets its own pipe name, new at each start; `SSH_AUTH_SOCK` holds it; a client on another
   instance's pipe uses only that instance's grants.
 - `agentproto`: parse `session-bind@openssh.com` and the login request data (both methods). Vectors from a real
