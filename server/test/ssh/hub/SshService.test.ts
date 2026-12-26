@@ -382,6 +382,16 @@ describe("SshService approve", () => {
   });
 });
 
+/** The target `nas` as the hub sends it to a node. */
+const sentNas = (keys: SshKeys) => ({
+  id: "nas",
+  account: "root",
+  address: "10.0.0.5",
+  port: 2222,
+  publicKey: keys.publicLine("nas").split(" ")[1],
+  hostKey: HOST_KEY,
+});
+
 /** The data of a login as `root` on the connection of `bindingOf(HOST)`. */
 const login = (keyBlob: Uint8Array, extra: Partial<LoginFields> = {}) =>
   userauth({
@@ -583,6 +593,11 @@ describe("SshService requests from a connection", () => {
     const [grant] = ctx.grants.list();
     expect(grant).toMatchObject({ trigger: "connect", minutes: 60, state: "pending" });
     expect(await ctx.service.approve(grant.id, "alice", unlock)).toMatchObject({ state: "active" });
+    // The node reads the trigger, so that it starts no agent and writes no files for this grant.
+    expect(ctx.node.calls[0]).toMatchObject({
+      path: "/api/ssh/grants",
+      json: { requestId: "req1", trigger: "connect" },
+    });
   });
 
   test("a request with another trigger is dropped", async () => {
@@ -631,9 +646,50 @@ describe("SshService node presence", () => {
     await ctx.service.onNodeOnline("node1");
     expect(ctx.node.paths()).toEqual(["POST /api/ssh/reset", "PUT /api/ssh/targets"]);
     expect(ctx.node.calls[1].json).toEqual({
+      connectRequests: true,
       // "pi" is a draft: only a target that passed its test can be requested.
-      targets: [{ id: "nas", account: "root", address: "10.0.0.5" }],
+      targets: [sentNas(ctx.keys)],
     });
+  });
+
+  test("a target without a key or without a pinned host key goes out with its name only", async () => {
+    const ctx = await setup();
+
+    for (const id of ["nokey", "nohost"]) {
+      await ctx.targets.add({
+        id,
+        address: "x.lan",
+        port: 22,
+        account: "a",
+        systemType: "linux",
+        nodes: ["node1"],
+      });
+      await ctx.targets.setState(id, "ready");
+    }
+
+    await ctx.targets.setHostKey("nokey", HOST_KEY);
+    await ctx.keys.create("nohost");
+    await ctx.service.pushTargets("node1");
+    expect(ctx.node.calls[0].json).toEqual({
+      connectRequests: true,
+      targets: [
+        sentNas(ctx.keys),
+        { id: "nokey", account: "a", address: "x.lan" },
+        { id: "nohost", account: "a", address: "x.lan" },
+      ],
+    });
+  });
+
+  test("onNodeOnline ends the waiting requests of connections of that node only", async () => {
+    const ctx = await setup();
+    const input = { instanceId: "i1", targetId: "nas" };
+    const connect = ctx.grants.request({ ...input, nodeId: "node1", requestId: "c1", trigger: "connect" });
+    const explicit = ctx.grants.request({ ...input, nodeId: "node1", requestId: "e1" });
+    const elsewhere = ctx.grants.request({ ...input, nodeId: "node2", requestId: "c2", trigger: "connect" });
+    await ctx.service.onNodeOnline("node1");
+    expect(ctx.grants.get(connect.id)).toMatchObject({ state: "ended", endReason: "node-lost" });
+    expect(ctx.grants.get(explicit.id)?.state).toBe("pending");
+    expect(ctx.grants.get(elsewhere.id)?.state).toBe("pending");
   });
 
   test("onNodeOnline does not throw when the node is gone, and audits it", async () => {
@@ -819,14 +875,14 @@ describe("SshService managed targets", () => {
     return { ...ctx, host };
   }
 
-  test("pinManaged stores the host key from GET /ssh/hostkey", async () => {
+  test("readManagedHostKeys gives the keys from GET /ssh/hostkey and stores nothing", async () => {
     const line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPinnedPinnedPinnedPinnedPinnedPinnedPinned";
     const { service, targets, host } = await managed({
       "GET /api/ssh/hostkey": { status: 200, body: { keys: [{ line, fingerprint: "SHA256:abc" }] } },
     });
-    const keys = await service.pinManaged("pve");
+    const keys = await service.readManagedHostKeys("pve");
     expect(keys).toEqual([{ line, fingerprint: "SHA256:abc" }]);
-    expect(targets.get("pve")?.hostKey).toBe(line);
+    expect(targets.get("pve")).not.toHaveProperty("hostKey");
     expect(host.paths()).toEqual(["GET /api/ssh/hostkey"]);
   });
 
@@ -1037,10 +1093,10 @@ describe("SshService managed targets", () => {
     expect(host.calls).toHaveLength(0);
   });
 
-  test("pinManaged and authorizeManaged on an external target throw 409", async () => {
+  test("readManagedHostKeys and authorizeManaged on an external target throw 409", async () => {
     const { service } = await setup();
 
-    for (const run of [() => service.pinManaged("nas"), () => service.authorizeManaged("nas")]) {
+    for (const run of [() => service.readManagedHostKeys("nas"), () => service.authorizeManaged("nas")]) {
       const error = await run().then(
         () => undefined,
         (caught: unknown) => caught,
@@ -1220,11 +1276,11 @@ describe("SshService drafts and source addresses", () => {
       state: "draft",
     });
     await ctx.service.pushTargets("node1");
-    expect(ctx.node.calls[0]?.json).toEqual({ targets: [] });
+    expect(ctx.node.calls[0]?.json).toEqual({ connectRequests: true, targets: [] });
     expect(await ctx.service.test("nas", "node1", "alice", unlock)).toEqual({ ok: true });
     await flush();
     const pushes = ctx.node.calls.filter((call) => call.method === "PUT");
-    expect(pushes.at(-1)?.json).toEqual({ targets: [{ id: "nas", account: "root", address: "10.0.0.5" }] });
+    expect(pushes.at(-1)?.json).toEqual({ connectRequests: true, targets: [sentNas(ctx.keys)] });
   });
 
   test("a failed reject reply of a refused request is audited", async () => {

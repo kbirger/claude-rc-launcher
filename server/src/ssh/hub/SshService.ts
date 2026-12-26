@@ -361,9 +361,16 @@ export class SshService {
     });
   }
 
-  /** The node came online: it forgets what it holds (the hub holds no grant for it any more), then it gets its targets. */
+  /**
+   * The node came online: it forgets what it holds (the hub holds no grant for it any more), then it gets its targets.
+   * The waiting requests of connections end too, because the reset fails the logins that wait for them. A waiting
+   * request of `claude-rc ssh request` stays.
+   */
   async onNodeOnline(hostId: string): Promise<void> {
-    this.deps.grants.endWhere((grant) => grant.nodeId === hostId && grant.state === "active", "node-lost");
+    this.deps.grants.endWhere(
+      (grant) => grant.nodeId === hostId && (grant.state === "active" || grant.trigger === "connect"),
+      "node-lost",
+    );
 
     try {
       const reply = await this.nodeCall(hostId, "POST", "/reset");
@@ -557,6 +564,8 @@ export class SshService {
       json: {
         grantId: grant.id,
         ...(grant.requestId !== undefined ? { requestId: grant.requestId } : {}),
+        // The node then starts no agent and writes no files for the grant, and its answer names none.
+        ...(grant.trigger !== undefined ? { trigger: grant.trigger } : {}),
         instanceId: grant.instanceId,
         targetId: grant.targetId,
         publicKey,
@@ -860,13 +869,12 @@ export class SshService {
     return keysOf(reply.body);
   }
 
-  /** Reads the host key of a managed target from its own node and pins it. */
-  async pinManaged(targetId: string): Promise<HostKeyLine[]> {
+  /** Reads the host keys of a managed target from its own node: at least one. It stores nothing. */
+  async readManagedHostKeys(targetId: string): Promise<HostKeyLine[]> {
     const target = this.needManaged(targetId);
     const reply = await this.nodeReply(target.managedHost, "GET", "/hostkey");
     const found = keysOf(reply.body);
     if (found.length === 0) throw new NodeError("the node returned no host key");
-    await this.deps.targets.setHostKey(targetId, found[0].line);
     return found;
   }
 
@@ -1037,14 +1045,30 @@ export class SshService {
     return { ok: false, error: text || `ssh exited with code ${typeof code === "number" ? code : "unknown"}` };
   }
 
-  /** Sends the id, account and address of each `ready` target that lists the host. A draft is not requestable. */
+  /**
+   * Sends each `ready` target that lists the host. A draft is not requestable. `connectRequests` tells the node that
+   * this hub takes a request from an SSH connection.
+   */
   async pushTargets(hostId: string): Promise<void> {
     const targets = this.deps.targets
       .list()
       .filter((target) => target.nodes.includes(hostId) && target.state === "ready")
-      .map((target) => ({ id: target.id, account: target.account, address: target.address }));
-    const reply = await this.nodeCall(hostId, "PUT", "/targets", { json: { targets } });
+      .map((target) => ({
+        id: target.id,
+        account: target.account,
+        address: target.address,
+        ...this.connectFields(target),
+      }));
+    const reply = await this.nodeCall(hostId, "PUT", "/targets", { json: { connectRequests: true, targets } });
     if (!isOk(reply.status)) throw new Error(errorText(reply.body, reply.status));
+  }
+
+  /** What a node needs to offer a target to a plain `ssh`. Nothing for a target without a key or a pinned host key. */
+  private connectFields(target: Target): { port: number; publicKey: string; hostKey: string } | undefined {
+    const { keys } = this.deps;
+    if (!target.hostKey || !keys.hasKey(target.id)) return undefined;
+    const publicKey = keys.publicLine(target.id).split(" ")[1] ?? "";
+    return { port: target.port, publicKey, hostKey: target.hostKey };
   }
 
   /** The `onLeavePending` hook of the grant store. A test grant never had a notification. It never throws. */

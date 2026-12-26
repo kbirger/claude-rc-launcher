@@ -291,13 +291,12 @@ export const pinHostKey: Route = async (context) => {
   const body = await readObject(context);
   const hostKey = text(body, "hostKey");
   if (!HOST_KEY_RE.test(hostKey)) throw new HttpError(400, "hostKey must be `<type> <base64>`");
-  await context.var.sshTargets.setHostKey(target.id, hostKey);
-  return context.json(context.var.sshTargets.get(target.id));
+  return context.json(await context.var.sshDomain.pinHostKey(target.id, hostKey));
 };
 
 export const pinManagedKey: Route = async (context) => {
   const target = needTarget(context);
-  return context.json({ keys: await context.var.sshService.pinManaged(target.id) });
+  return context.json({ keys: await context.var.sshDomain.pinManaged(target.id) });
 };
 
 export const provisionTarget: Route = (context) => context.json(context.var.sshDomain.provision(needTarget(context)));

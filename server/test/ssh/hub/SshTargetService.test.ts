@@ -12,6 +12,8 @@ import { vaultKeys } from "../vaultkeys";
 
 const passphrase = (text: string): UnlockSecret => ({ method: "passphrase", secret: new TextEncoder().encode(text) });
 const GOOD = "correct horse battery";
+const OLD_HOST_KEY = "ssh-ed25519 AAAAold";
+const NEW_HOST_KEY = "ssh-ed25519 AAAAnew";
 
 interface FakeOptions {
   /** `authorizeManaged` with a new list throws this. */
@@ -26,9 +28,18 @@ async function setup(options: FakeOptions = {}) {
   const grants = new GrantStore({ audit: () => {}, onEnd: () => {} });
   const authorized: (string[] | undefined)[] = [];
   const requested: unknown[] = [];
+  const pushed: string[] = [];
   const service = {
     maintenanceFor: () => (options.busy ? { id: "g" } : undefined),
-    pushTargets: () => Promise.resolve(),
+    pushTargets: (hostId: string) => {
+      pushed.push(hostId);
+      return Promise.resolve();
+    },
+    readManagedHostKeys: () =>
+      Promise.resolve([
+        { line: NEW_HOST_KEY, fingerprint: "SHA256:new" },
+        { line: OLD_HOST_KEY, fingerprint: "SHA256:old" },
+      ]),
     authorizeManaged: (_id: string, nodes?: string[]) => {
       authorized.push(nodes);
       return nodes && options.authorizeFails ? Promise.reject(options.authorizeFails) : Promise.resolve();
@@ -51,7 +62,7 @@ async function setup(options: FakeOptions = {}) {
   });
   await targets.setNodeAccess("node1", { enabled: true, sourceAddress: "10.0.0.1" });
   await targets.setNodeAccess("node2", { enabled: true, sourceAddress: "10.0.0.2" });
-  return { keys, targets, grants, domain, authorized, requested, lines };
+  return { keys, targets, grants, domain, authorized, requested, lines, pushed };
 }
 
 async function refusal(work: Promise<unknown>): Promise<Error> {
@@ -225,6 +236,67 @@ describe("SshTargetService.changeTarget", () => {
     await targets.add({ ...external, id: "t1", port: 22 });
     const error = await refusal(domain.changeTarget("t1", { state: "disabled", by: "ann" }));
     expect(statusOf(error)).toBe(409);
+  });
+});
+
+describe("SshTargetService host key", () => {
+  /** A target with the old host key, a pending and an active grant of it, a maintenance grant and one of another target. */
+  async function pinned() {
+    const ctx = await setup();
+    await ctx.targets.add({ ...external, id: "t1", port: 22, nodes: ["node1", "node2"] });
+    await ctx.targets.add({ ...external, id: "t2", port: 22 });
+    await ctx.targets.setHostKey("t1", OLD_HOST_KEY);
+    const input = { nodeId: "node1", instanceId: "i1", targetId: "t1" };
+    const pending = ctx.grants.request({ ...input, trigger: "connect" });
+    const active = ctx.grants.request(input);
+    const key = { fingerprint: "f", publicBlob: new Uint8Array(1), sign: () => new Uint8Array(1), destroy: () => {} };
+    ctx.grants.approve(active.id, "ann", key);
+    const work = ctx.grants.request({
+      ...input,
+      maintenance: { action: "uninstall", fromNodes: ["node1"], fromSources: ["10.0.0.1"] },
+    });
+    const other = ctx.grants.request({ ...input, targetId: "t2" });
+    const states = () => [pending, active, work, other].map(({ id }) => ctx.grants.get(id)?.state);
+    return { ...ctx, states };
+  }
+
+  test("a new host key ends the grants of the target, but no maintenance grant, and tells its nodes", async () => {
+    const { domain, targets, states, pushed } = await pinned();
+    const target = await domain.pinHostKey("t1", NEW_HOST_KEY);
+    expect(target?.hostKey).toBe(NEW_HOST_KEY);
+    expect(targets.get("t1")?.hostKey).toBe(NEW_HOST_KEY);
+    expect(states()).toEqual(["ended", "ended", "pending", "pending"]);
+    expect(pushed).toEqual(["node1", "node2"]);
+  });
+
+  test("the same host key ends no grant and tells no node", async () => {
+    const { domain, states, pushed } = await pinned();
+    await domain.pinHostKey("t1", OLD_HOST_KEY);
+    expect(states()).toEqual(["pending", "active", "pending", "pending"]);
+    expect(pushed).toEqual([]);
+  });
+
+  test("the first host key of a target tells its nodes and keeps a waiting request", async () => {
+    const { domain, grants, targets, pushed } = await setup();
+    await targets.add({ ...external, id: "t1", port: 22 });
+    const grant = grants.request({ nodeId: "node1", instanceId: "i1", targetId: "t1" });
+    await domain.pinHostKey("t1", NEW_HOST_KEY);
+    expect(grants.get(grant.id)?.state).toBe("pending");
+    expect(pushed).toEqual(["node1"]);
+  });
+
+  test("pinManaged pins the first key of the node and acts on a change in the same way", async () => {
+    const { domain, targets, states, pushed } = await pinned();
+    const found = await domain.pinManaged("t1");
+    expect(found.map((key) => key.line)).toEqual([NEW_HOST_KEY, OLD_HOST_KEY]);
+    expect(targets.get("t1")?.hostKey).toBe(NEW_HOST_KEY);
+    expect(states()).toEqual(["ended", "ended", "pending", "pending"]);
+    expect(pushed).toEqual(["node1", "node2"]);
+  });
+
+  test("an unknown target is a 404", async () => {
+    const { domain } = await setup();
+    expect(statusOf(await refusal(domain.pinHostKey("nope", NEW_HOST_KEY)))).toBe(404);
   });
 });
 

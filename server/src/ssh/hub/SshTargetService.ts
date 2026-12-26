@@ -22,7 +22,7 @@ import { NodeError } from "./NodeError";
 import type { SshKeys } from "./SshKeys";
 import type { UnlockSecret } from "./SshKeyStore";
 import { errorKind } from "./SshService";
-import type { MaintenanceCommit, SshService } from "./SshService";
+import type { HostKeyLine, MaintenanceCommit, SshService } from "./SshService";
 import type { KeySlot } from "./storekeys";
 import type { TargetLocks } from "./TargetLocks";
 
@@ -124,7 +124,8 @@ function needProvisionerTarget(target: Target): void {
 /**
  * The rules of SSH targets on the hub: the change of node lists, the retire, the keys and the provisioner, and the
  * approve of maintenance grants. The routes in `ssh/api/hub.ts` parse a request, call one method and map the result.
- * Every method that changes a target takes its lock in `TargetLocks` before its first await.
+ * Every method that changes a target takes its lock in `TargetLocks` before its first await. The pin of a host key is
+ * the exception: it is one change of the store, and it works while a maintenance grant waits.
  *
  * An external target with a provisioner (a provisioner key and an installed script) changes through a maintenance
  * grant: read the comment at the top of `ssh/api/hub.ts`.
@@ -194,6 +195,28 @@ export class SshTargetService {
       .filter((item) => hasProvisioner(item) && (!access.enabled || item.provisionerSource !== access.sourceAddress))
       .map((item) => item.id);
     return { pushed, staleProvisioners };
+  }
+
+  /**
+   * Pins the host key of a target. When the key changed, its nodes get the target again. A key that replaces another
+   * one also ends the pending and active grants of the target, because they were given for the old host.
+   */
+  async pinHostKey(id: string, line: string): Promise<Target | undefined> {
+    const before = await this.deps.targets.setHostKey(id, line);
+
+    if (before !== line) {
+      if (before !== undefined) this.endGrantsOf(id);
+      await this.push(this.deps.targets.get(id)?.nodes ?? []);
+    }
+
+    return this.deps.targets.get(id);
+  }
+
+  /** Pins the first host key that the node of a managed target names, and gives all of them. */
+  async pinManaged(id: string): Promise<HostKeyLine[]> {
+    const found = await this.deps.service.readManagedHostKeys(id);
+    await this.pinHostKey(id, found[0].line);
+    return found;
   }
 
   /** Adds a target. Without an address, a managed target takes the address of its host. */
@@ -692,7 +715,8 @@ export class SshTargetService {
   }
 
   /**
-   * A disable or a retire ends the active grants and refuses the pending ones: the node tells the waiting session.
+   * A disable, a retire or a new host key ends the active grants and refuses the pending ones: the node tells the
+   * waiting session.
    * With `hostIds`, only the grants of those nodes end (a node that left the list of the target).
    */
   // A maintenance grant is never ended here: the disable of a retire and the change of nodes run while the grant that
