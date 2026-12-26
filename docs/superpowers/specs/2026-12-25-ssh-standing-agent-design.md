@@ -68,8 +68,6 @@ If any of these happens, the design failed:
   to a node route (`/api/ssh/grants/:id/run`). This design does not touch that route or those grants.
 - Certificate mode (phase 5 of the approver roadmap). The standing agent can hold a certificate later. This design does
   not need one.
-- Windows nodes, in this step. All instances of a Windows node run as one user, and the agent protocol carries no
-  token, so a standing pipe cannot tell one instance from another (Decision 1). Windows keeps the explicit flow.
 
 ## The flow
 
@@ -111,8 +109,8 @@ made when the owner approves. The next connection then works at once. The skill 
 
 ## Decision 1: one standing agent per instance, next to today's grant agents
 
-Each instance with Allow SSH requests on, on a Linux node, gets one agent socket: `<instance dir>/agent.sock`. The
-instance folder is the one that holds the control socket today: `/run/claude-rc-ssh/<instance>/` in system
+Each instance with Allow SSH requests on gets one agent: a socket `<instance dir>/agent.sock` on Linux, a named pipe on
+Windows. On Linux the instance folder is the one that holds the control socket today: `/run/claude-rc-ssh/<instance>/` in system
 scope, `$XDG_RUNTIME_DIR/claude-rc-ssh/<instance>/` in user scope (PR 231). The node opens the socket with the control
 socket and closes it with it. The folder already has mode 700 and belongs to the instance user, so only that user and
 root can connect. That is the same rule as the control socket.
@@ -122,10 +120,26 @@ connection requests (Decision 5). So the socket always exists while SSH requests
 passes requests to the upstream agent (Decision 2), and it never opens a connection request. A unit change reaches a
 running instance only at its next restart. The node does not restart instances for this.
 
-**Windows is left out.** The Windows node has one pipe access list for every instance (SYSTEM and the service user).
-The control pipe tells instances apart by a token in `CLAUDE_RC_SSH_TOKEN`, but an agent client sends no token, and
-pipe names can be listed. A standing pipe for each instance would let any instance use the grants of another. Windows
-keeps the explicit flow until it has a way to tell instances apart.
+**Which instance is calling.** The agent uses only the grants of its own instance, so it must know which instance
+connected. The protection is the same as for today's control channel on each platform:
+
+- **Linux:** the socket is in the instance folder. Only the instance user and root can open it. Two instances that run
+  as the same user can open each other's socket, as they can open each other's control socket today.
+- **Windows:** every instance runs as the service user, and every pipe has the same access list (SYSTEM and the
+  service user). The control pipe tells instances apart by a token in `CLAUDE_RC_SSH_TOKEN`. An SSH client cannot send
+  a token to an agent, so the pipe name does that job instead: each instance gets its own pipe,
+  `\\.\pipe\claude-rc-agent-<32 random hex>`, made new at each instance start and given only in that instance's
+  `SSH_AUTH_SOCK`. The docs already say that the token "stops mistakes" and "does not stop a hostile session of that
+  user", because such a session can read the environment of a sibling. The random pipe name gives the same level.
+  It has one more weakness: pipe names can be listed. A hostile session could already get past the token, so this
+  changes nothing in practice. The approval screen keeps showing the instance as a claim.
+
+On Windows the node sets `SSH_AUTH_SOCK` in the instance's environment, next to `CLAUDE_RC_SSH_CONTROL`
+(`WinSshNode`). A Windows node has no upstream agent (`instance.ssh_auth_sock` is refused there). The node writes the
+ssh config files of Decision 6 into `%USERPROFILE%\.ssh\` of the service user. The `ssh` program must be Windows
+OpenSSH 9.0 or newer, as for SSH requests today. The Git for Windows `ssh` cannot use pipes, as today, so `git` there
+needs `core.sshCommand` set to Windows OpenSSH. The 9.0 minimum that SSH requests already need covers the binding
+(Smaller changes).
 
 **Grants know their instance on the node.** The node's grant record gets `instanceId`, so that the agent can find the
 active grant of its own instance for a target. A connection grant does not start a per-grant socket and writes no grant
@@ -325,8 +339,10 @@ phone app shows the same fields, from the same grant record.
   `ssh` client is old or when you want to give a reason and a length first."
 - `claude-rc ssh targets` also prints whether the standing agent is on.
 - **The audit log** records the trigger of each request, and the binding's host key fingerprint for each sign.
-- **Windows** keeps the explicit flow (Decision 1). A later step can add the standing agent when instances there can
-  be told apart.
+- **The client check (Windows):** a Windows node already refuses SSH requests with a Windows OpenSSH older than 9.0
+  (`platform/windows/sshclient.ts`). Windows OpenSSH is built from OpenSSH portable, which sends the binding from 8.9
+  on, so no new check is needed. The hand test on a Windows node must confirm that the binding arrives. A Linux node needs no check: an old client simply gets no target key listed,
+  and falls back to the explicit flow.
 
 ## Security
 
@@ -355,6 +371,8 @@ What gets weaker:
 
 ## Tests
 
+- Windows: each instance gets its own pipe name, new at each start; `SSH_AUTH_SOCK` holds it; a client on another
+  instance's pipe uses only that instance's grants.
 - `agentproto`: parse `session-bind@openssh.com` and the login request data (both methods). Vectors from a real
   OpenSSH session, recorded with a test server.
 - Binding check: valid and invalid signatures for each host key type; a reused session id; a second bind; a forwarding
