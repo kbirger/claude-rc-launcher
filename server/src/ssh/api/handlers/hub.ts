@@ -76,6 +76,7 @@ function projection(grant: Grant) {
     targetId: grant.targetId,
     minutes: grant.minutes,
     ...(grant.reason !== undefined ? { reason: grant.reason } : {}),
+    ...(grant.trigger !== undefined ? { trigger: grant.trigger } : {}),
     test: grant.test,
     state: grant.state,
     requestedAt: grant.requestedAt,

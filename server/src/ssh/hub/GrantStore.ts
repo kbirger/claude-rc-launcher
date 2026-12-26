@@ -61,6 +61,8 @@ export interface Grant {
   targetId: string;
   minutes: number;
   reason?: string;
+  /** Set when an SSH connection started the request. Such a grant signs only with a host binding. */
+  trigger?: "connect";
   test: boolean;
   state: GrantState;
   requestedAt: number;
@@ -97,11 +99,18 @@ function oneLine(text: string): string {
     .slice(0, MAX_DETAIL);
 }
 
+/** The field of the audit line of a request that names what started it. */
+function triggerField(grant: Grant): string | undefined {
+  return grant.trigger && `trigger=${grant.trigger}`;
+}
+
 /** `400`: bad input. `404`: no such grant. `409`: the grant is not in the state that the call needs. `403`: the grant does not allow this use. */
 export class GrantError extends Error {
   constructor(
     readonly status: 400 | 404 | 409 | 403,
     message: string,
+    /** Set when a sign is refused because the grant is not active or not known. The node then drops the grant. */
+    readonly code?: "grant-ended",
   ) {
     super(message);
     this.name = "GrantError";
@@ -157,6 +166,7 @@ export class GrantStore {
     requestId?: string;
     minutes?: number;
     reason?: string;
+    trigger?: "connect";
     test?: boolean;
     maintenance?: Maintenance;
   }): Grant {
@@ -175,6 +185,7 @@ export class GrantStore {
     };
     if (input.requestId !== undefined) grant.requestId = input.requestId;
     if (input.reason !== undefined) grant.reason = input.reason;
+    if (input.trigger !== undefined) grant.trigger = input.trigger;
     if (maintenance) grant.maintenance = copy({ ...grant, maintenance }).maintenance;
 
     this.grants.set(grant.id, grant);
@@ -182,7 +193,7 @@ export class GrantStore {
       grant.id,
       this.timers.setTimeout(() => this.end(grant, "expired", "system"), this.pendingMinutes * MINUTE_MS),
     );
-    this.line(grant, "requested", grant.nodeId);
+    this.line(grant, "requested", grant.nodeId, triggerField(grant));
     return copy(grant);
   }
 
@@ -266,13 +277,23 @@ export class GrantStore {
     return result;
   }
 
-  /** Signs with the key of an active grant. The key blob must be the public key of that grant. */
-  sign(id: string, keyBlob: Uint8Array, data: Uint8Array): Uint8Array {
-    const grant = this.need(id);
-    this.expireIfDue(grant);
+  /** The grant, if it can sign now. A grant that is not known or not active is refused with the code `grant-ended`. */
+  requireActive(id: string): Grant {
+    return copy(this.activeOf(id).grant);
+  }
 
-    const key = this.keys.get(id);
-    if (grant.state !== "active" || !key) throw new GrantError(403, `grant is ${grant.state}`);
+  /** Writes the audit line of a sign that the caller refused. It takes no run of a maintenance grant. */
+  noteRefusedSign(id: string, reason: string): void {
+    const grant = this.need(id);
+    this.line(grant, "sign-refused", grant.nodeId, `reason=${logToken(reason)}`);
+  }
+
+  /**
+   * Signs with the key of an active grant. The key blob must be the public key of that grant. The caller checks first
+   * that the data is a login to the target (`SshService`).
+   */
+  sign(id: string, keyBlob: Uint8Array, data: Uint8Array): Uint8Array {
+    const { grant, key } = this.activeOf(id);
     if (!Buffer.from(key.publicBlob).equals(Buffer.from(keyBlob)))
       throw new GrantError(403, "key is not the key of the grant");
     if (grant.maintenance) this.countSign(grant, grant.maintenance.action);
@@ -295,6 +316,17 @@ export class GrantStore {
     const grant = this.grants.get(id);
     if (!grant) throw new GrantError(404, "no such grant");
     return grant;
+  }
+
+  /** An active grant and its key. */
+  private activeOf(id: string): { grant: Grant; key: UnlockedKey } {
+    const grant = this.grants.get(id);
+    if (!grant) throw new GrantError(404, "no such grant", "grant-ended");
+    this.expireIfDue(grant);
+
+    const key = this.keys.get(id);
+    if (grant.state !== "active" || !key) throw new GrantError(403, `grant is ${grant.state}`, "grant-ended");
+    return { grant, key };
   }
 
   /** Ends an active grant whose time is over, also when its timer did not fire yet. */

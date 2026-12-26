@@ -1,5 +1,5 @@
-import type { MiddlewareHandler } from "hono";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import type { MiddlewareHandler } from "hono";
 import type { UserAuthStrategy } from "../../../src/auth/user";
 import type { Config, HostConfig } from "../../../src/config/parse";
 import { sshService } from "../../../src/dependency-injection/ssh";
@@ -1109,6 +1109,13 @@ describe("grants", () => {
       ["id", "instanceId", "minutes", "nodeId", "requestedAt", "state", "targetId", "test"].sort(),
     );
     expect(items[0]).toMatchObject({ id: grant.id, nodeId: "node1", instanceId: "inst1", state: "pending" });
+  });
+
+  test("GET /grants shows the trigger of a request from a connection", async () => {
+    const { call, grants, readyTarget } = await setup();
+    await readyTarget();
+    grants.request({ nodeId: "node1", instanceId: "inst1", targetId: "nas", trigger: "connect" });
+    expect((await call("GET", "/grants")).body).toMatchObject([{ trigger: "connect" }]);
   });
 
   test("GET /grants shows the maintenance field with plain lists only", async () => {

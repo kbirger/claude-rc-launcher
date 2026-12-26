@@ -10,13 +10,18 @@ const approvalUrl = (grant: Grant): string => `/access?grant=${encodeURIComponen
 
 /**
  * The push message for a new SSH request. It holds the target, the instance, the minutes and the cut reason. It holds
- * no key, no host key and no address.
+ * no key, no host key and no address. A request that an SSH connection started has no reason: the message holds the
+ * instance and the target only.
  */
 export function requestMessage(grant: Grant, target: Target, instanceName: string): PushMessage {
+  const [targetName, instance] = [plain(target.id, 80), plain(instanceName, 80)];
   const reason = grant.reason ? `: ${plain(grant.reason, MAX_REASON_CHARS)}` : "";
   return {
     title: "SSH access requested",
-    body: `${plain(target.id, 80)} on ${plain(instanceName, 80)}, ${grant.minutes} min${reason}`,
+    body:
+      grant.trigger === "connect"
+        ? `${instance} is connecting to ${targetName}`
+        : `${targetName} on ${instance}, ${grant.minutes} min${reason}`,
     url: approvalUrl(grant),
     tag: `ssh-${grant.id}`,
     grantId: grant.id,

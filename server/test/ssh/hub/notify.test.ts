@@ -54,6 +54,12 @@ describe("requestMessage", () => {
     expect(body).toBe("nas on work, 30 min: a b  c d e");
   });
 
+  test("a request from a connection names the instance and the target only", () => {
+    const message = requestMessage(grant({ trigger: "connect" }), target, "work");
+    expect(message.body).toBe("work is connecting to nas");
+    expect(JSON.stringify(message)).not.toContain("10.0.0.5");
+  });
+
   test("holds no secret field", () => {
     const message = requestMessage(grant({ reason: "r" }), target, "work");
     expect(Object.keys(message).sort()).toEqual(["body", "grantId", "tag", "title", "url"]);

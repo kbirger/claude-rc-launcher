@@ -1,11 +1,14 @@
-import type { HostClient, HubBus } from "../../hosts";
+import { asSignBinding, MAX_BLOB_CHARS } from "../../hosts";
+import type { HostClient, HubBus, SignBinding } from "../../hosts";
 import { logToken } from "../../roles";
 import { LOCAL_HOST } from "../../shared/hostid";
 import { isObject } from "../../shared/requests";
 import { systemTimers } from "../../shared/timers";
 import type { Timers } from "../../shared/timers";
 import { NO_WAITING_REQUEST } from "../constants";
+import type { HostBinding } from "../hostbinding";
 import { namesOtherKeyFile, needsSshdCheck } from "../keyfile";
+import { loginProblem } from "../loginrequest";
 import { formatCommand, validSources } from "../provisioner";
 import type { ProvisionerAnswer, ProvisionerCommand } from "../provisioner";
 import { authorizedKeysLine, TargetError } from "../TargetStore";
@@ -26,6 +29,7 @@ import type { UnlockedKey } from "./unlockedKey";
 // asks for a grant with the `ssh.request` event. An admin approves it with an unlock, and the service then gives the
 // public key of the target and the host key to the node (`POST /api/ssh/grants`). While the grant is active the node
 // sends each sign request as an `ssh.sign` event, and the service answers it with `POST /api/ssh/sign-result`. The
+// service signs only a login for the account of the target (`loginProblem`), because the node is not trusted. The
 // private key never leaves the hub. Every grant needs a new unlock: the service keeps no key and no secret, because
 // the grant store holds the key until the grant ends.
 // The node routes are the ones of `ssh/api/node.ts`, below `/api` like all node routes. A call to a node that fails is
@@ -33,7 +37,6 @@ import type { UnlockedKey } from "./unlockedKey";
 
 const NODE_API = "/api/ssh";
 const MAX_REASON = 500;
-const MAX_BLOB_CHARS = 100_000;
 const PROBE_TIMEOUT_MS = 60_000;
 const SCAN_TIMEOUT_MS = 30_000;
 const SCRIPT_TIMEOUT_MS = 90_000;
@@ -161,19 +164,29 @@ interface RequestEvent {
   targetId: string;
   minutes?: number;
   reason?: string;
+  trigger?: "connect";
 }
 
 function readRequestEvent(data: unknown): RequestEvent | undefined {
   if (!isObject(data)) return undefined;
-  const { requestId, instanceId, targetId, minutes, reason } = data;
+  const { requestId, instanceId, targetId } = data;
   if (typeof requestId !== "string" || typeof instanceId !== "string" || typeof targetId !== "string") return undefined;
+  const options = readRequestOptions(data);
+
+  return options && { requestId, instanceId, targetId, ...options };
+}
+
+/** The optional fields of an `ssh.request` event, or undefined when the trigger is not one that the hub knows. */
+function readRequestOptions(
+  data: Record<string, unknown>,
+): Pick<RequestEvent, "minutes" | "reason" | "trigger"> | undefined {
+  const { minutes, reason, trigger } = data;
+  if (trigger !== undefined && trigger !== "connect") return undefined;
 
   return {
-    requestId,
-    instanceId,
-    targetId,
     ...(typeof minutes === "number" ? { minutes } : {}),
     ...(typeof reason === "string" ? { reason: reason.slice(0, MAX_REASON) } : {}),
+    ...(trigger ? { trigger } : {}),
   };
 }
 
@@ -185,14 +198,47 @@ function requestProblem(target: Target, hostId: string): string | undefined {
   return undefined;
 }
 
-/** The three fields of a valid sign request. Throws a `GrantError` 400 when a field is missing or too big. */
-function readSignRequest(data: Record<string, unknown>): { grantId: string; keyBlob: string; payload: string } {
+/** A sign request of a node, with its bytes decoded. */
+interface SignRequest {
+  grantId: string;
+  keyBlob: Uint8Array;
+  /** The data to sign. */
+  data: Uint8Array;
+  binding?: HostBinding;
+}
+
+const fromBase64 = (value: string) => new Uint8Array(Buffer.from(value, "base64"));
+
+/** The optional binding of a sign request. Throws a `GrantError` 400 when it is there and not valid. */
+function readBinding(value: unknown): HostBinding | undefined {
+  if (value === undefined) return undefined;
+  const binding: SignBinding | undefined = asSignBinding(value);
+  if (!binding) throw new GrantError(400, "the sign request is not valid");
+  const { hostKey, sessionId, signature } = binding;
+  return { hostKey: fromBase64(hostKey), sessionId: fromBase64(sessionId), signature: fromBase64(signature) };
+}
+
+/** Why the hub must not sign for this grant, or undefined when it may: read Decision 4 of the design. */
+function signProblem(grant: Grant, target: Target | undefined, request: SignRequest): string | undefined {
+  if (!target?.hostKey) return "the host key of the target is not pinned";
+  const { data, keyBlob, binding } = request;
+  if (grant.trigger === "connect" && !binding) return "the sign request has no host binding";
+  return loginProblem({ data, keyBlob, account: target.account, hostKey: target.hostKey, binding });
+}
+
+/** The fields of a valid sign request. Throws a `GrantError` 400 when a field is missing, malformed or too big. */
+function readSignRequest(data: Record<string, unknown>): SignRequest {
   const { grantId, keyBlob, data: payload } = data;
   if (typeof grantId !== "string" || typeof keyBlob !== "string" || typeof payload !== "string")
     throw new GrantError(400, "the sign request is not valid");
   if (keyBlob.length > MAX_BLOB_CHARS || payload.length > MAX_BLOB_CHARS)
     throw new GrantError(400, "the sign request is too big");
-  return { grantId, keyBlob, payload };
+  return {
+    grantId,
+    keyBlob: fromBase64(keyBlob),
+    data: fromBase64(payload),
+    binding: readBinding(data.binding),
+  };
 }
 
 /**
@@ -1127,25 +1173,40 @@ export class SshService {
       this.note(`sign-result node=${logToken(hostId)} failed=${logToken(errorText(reply.body, reply.status))}`);
   }
 
-  /** Signs for a node. The answer holds the signature, or a short error text: never the reason of a failure. */
+  /**
+   * Signs for a node. The answer holds the signature, or a short error text. A grant that is over or not known has the
+   * code `grant-ended`, so that the node can ask for a new grant. An unexpected error never tells its reason.
+   */
   private signResult(
     hostId: string,
     signId: string,
     data: Record<string, unknown>,
-  ): { signId: string; signature: string } | { signId: string; error: string } {
+  ): { signId: string; signature: string } | { signId: string; error: string; code?: "grant-ended" } {
     try {
-      const { grantId, keyBlob, payload } = readSignRequest(data);
-      const grant = this.deps.grants.get(grantId);
-      if (grant && grant.nodeId !== hostId) throw new GrantError(403, "the grant belongs to another node");
-      const signature = this.deps.grants.sign(
-        grantId,
-        new Uint8Array(Buffer.from(keyBlob, "base64")),
-        new Uint8Array(Buffer.from(payload, "base64")),
-      );
+      const signature = this.signLogin(hostId, readSignRequest(data));
       return { signId, signature: Buffer.from(signature).toString("base64") };
     } catch (error) {
-      return { signId, error: error instanceof GrantError ? error.message : "signing failed" };
+      if (!(error instanceof GrantError)) return { signId, error: "signing failed" };
+      return { signId, error: error.message, ...(error.code ? { code: error.code } : {}) };
     }
+  }
+
+  /** Signs a login with the key of a grant. The checks run in this order: the node, the grant, the login, the key. */
+  private signLogin(hostId: string, request: SignRequest): Uint8Array {
+    const { grants, targets } = this.deps;
+    const { grantId, keyBlob, data } = request;
+    const known = grants.get(grantId);
+    if (known && known.nodeId !== hostId) throw new GrantError(403, "the grant belongs to another node");
+    // First the state of the grant: a node must learn that a grant ended, whatever the login holds.
+    const grant = grants.requireActive(grantId);
+    const problem = signProblem(grant, targets.get(grant.targetId), request);
+
+    if (problem) {
+      grants.noteRefusedSign(grantId, problem);
+      throw new GrantError(403, problem);
+    }
+
+    return grants.sign(grantId, keyBlob, data);
   }
 
   private needTarget(targetId: string): Target {

@@ -6,11 +6,35 @@ import { VERSION } from "../shared/version";
 import type { AuthentikCheck, StepName, UpdateHooks } from "../updates";
 import type { NodeBus, NodeSnapshot, NodeTopics } from "./nodeTopics";
 
+/** The host binding of the SSH connection that a sign request is for. Each part is the base64 of its bytes. */
+export interface SignBinding {
+  hostKey: string;
+  sessionId: string;
+  signature: string;
+}
+
 export type NodeEvent =
   | { type: "step"; step: StepName; to?: string; client?: string; detail?: string }
   | { type: "log"; line: string; at: string }
-  | { type: "ssh.request"; requestId: string; instanceId: string; targetId: string; minutes?: number; reason?: string }
-  | { type: "ssh.sign"; signId: string; grantId: string; keyBlob: string; data: string; flags: number }
+  /** `trigger` is set when an SSH connection started the request. It then has no `minutes` and no `reason`. */
+  | {
+      type: "ssh.request";
+      requestId: string;
+      instanceId: string;
+      targetId: string;
+      minutes?: number;
+      reason?: string;
+      trigger?: "connect";
+    }
+  | {
+      type: "ssh.sign";
+      signId: string;
+      grantId: string;
+      keyBlob: string;
+      data: string;
+      flags: number;
+      binding?: SignBinding;
+    }
   /** The node stopped the control socket of an instance: it opted out, or it was deleted. The hub ends its grants. */
   | { type: "ssh.instance-off"; instanceId: string }
   /** A session asked for sudo. The hub answers with the sign-in link and then the token, through the sudo routes of the node. */
