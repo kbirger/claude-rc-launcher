@@ -22,6 +22,7 @@ import { GrantAgent } from "../../../src/ssh/node/GrantAgent";
 import type { AgentTransport, ConnectionHandler, RawConnection } from "../../../src/ssh/node/GrantAgent";
 import { SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
+import { noMaintenanceSsh } from "../../fakemachine";
 import { newNodeBus, onNodeEvent } from "../../nodebus";
 import { FakeSshd } from "../../ssh/node/fakesshd";
 import { defined, rejectionOf, rejectsWith } from "../../support";
@@ -83,7 +84,7 @@ async function listKeys(pipe: string): Promise<string> {
 }
 
 function apiOf(options: SshNodeOptions | undefined): ReturnType<typeof sshGrantRouter> {
-  const app = sshGrantRouter(defined(options));
+  const app = sshGrantRouter(defined(options), noMaintenanceSsh);
   app.onError(onError);
   return app;
 }

@@ -224,6 +224,7 @@ async function setup(options: SetupOptions = {}) {
     client: (hostId) => (nodes as Partial<typeof nodes>)[hostId]?.client,
     audit: options.local ? (line) => logs.push(line) : () => {},
     runSsh: noMaintenanceSsh,
+    maintenanceNode: "local",
     ...localSshDeps(options.local, runner, timers),
   });
   hook.service = service;

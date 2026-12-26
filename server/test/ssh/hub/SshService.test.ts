@@ -7,11 +7,11 @@ import type { HubTopics } from "../../../src/hosts/hubTopics";
 import { MessageBus } from "../../../src/shared/MessageBus";
 import { GrantError, GrantStore } from "../../../src/ssh/hub/GrantStore";
 import type { Grant } from "../../../src/ssh/hub/GrantStore";
-import type { SshRunner } from "../../../src/ssh/hub/maintenance";
 import { NodeError } from "../../../src/ssh/hub/NodeError";
 import type { SshKeys } from "../../../src/ssh/hub/SshKeys";
 import type { UnlockSecret } from "../../../src/ssh/hub/SshKeyStore";
 import type { SshService } from "../../../src/ssh/hub/SshService";
+import type { SshRunner } from "../../../src/ssh/sshrunner";
 import { TargetError, TargetStore } from "../../../src/ssh/TargetStore";
 import type { Target } from "../../../src/ssh/TargetStore";
 import { noMaintenanceSsh } from "../../fakemachine";
@@ -103,6 +103,7 @@ async function setup(
     client: (hostId) => (nodes as Partial<typeof nodes>)[hostId]?.client,
     audit: (line) => audit.push(line),
     runSsh: noMaintenanceSsh,
+    maintenanceNode: "local",
     ...(options.notify ? { notify: options.notify } : {}),
     ...(options.notifyClose ? { notifyClose: options.notifyClose } : {}),
   });
@@ -368,6 +369,7 @@ describe("SshService approve", () => {
       client: () => ctx.node.client,
       audit: () => undefined,
       runSsh: noMaintenanceSsh,
+      maintenanceNode: "local",
     });
     const error = await service.approve(grant.id, "alice", unlock).then(
       () => undefined,
@@ -1118,7 +1120,10 @@ async function maintenanceSetup(
     runner?: ReturnType<typeof fakeRunner>;
     hasSsh?: boolean;
     localReady?: boolean;
+    /** The host that runs the maintenance. Default: `local`. */
+    maintenanceNode?: string;
     local?: ReturnType<typeof fakeNode>;
+    node2?: ReturnType<typeof fakeNode>;
     managed?: boolean;
     provisioner?: boolean;
     notifyMaintenance?: (grant: Grant, target: Target) => void;
@@ -1133,7 +1138,11 @@ async function maintenanceSetup(
     fakeNode({
       "POST /api/ssh/grants": { status: 200, body: { socket: "/run/rc-ssh/maintenance/g.sock", config: CONFIG } },
     });
-  const nodes: Partial<Record<string, ReturnType<typeof fakeNode>>> = { local, node1: fakeNode(), node2: fakeNode() };
+  const nodes: Partial<Record<string, ReturnType<typeof fakeNode>>> = {
+    local,
+    node1: fakeNode(),
+    node2: options.node2 ?? fakeNode(),
+  };
   const keys = memoryKeys();
   const recovery = { code: await setUpVault(keys, unlock) };
   const targets = new TargetStore();
@@ -1183,6 +1192,7 @@ async function maintenanceSetup(
     client: (hostId) => nodes[hostId]?.client,
     audit: (line) => audit.push(line),
     runSsh: runner.runner,
+    maintenanceNode: options.maintenanceNode ?? "local",
     hasSsh: () => options.hasSsh ?? true,
     localReady: () => options.localReady ?? true,
     timers,
@@ -1274,6 +1284,37 @@ describe("SshService maintenance", () => {
       expect(done.maintenance?.result).toBe("done");
     });
   }
+
+  /** An uninstall with node2 as the maintenance node, whose run route gives `run`. */
+  async function uninstallOnNode2(run: Reply) {
+    const node2 = fakeNode({
+      "POST /api/ssh/grants": { status: 200, body: { socket: "/run/rc-ssh/maintenance/g.sock", config: CONFIG } },
+      "POST /api/ssh/grants/:id/run": run,
+    });
+    const ctx = await maintenanceSetup({ maintenanceNode: "node2", node2, hasSsh: false, localReady: false });
+    await ctx.targets.setNodeAccess("node2", { enabled: true, sourceAddress: LOCAL_SOURCE });
+    const grant = ctx.service.requestMaintenance({ targetId: "nas", action: "uninstall", by: "admin" });
+    const done = await ctx.service.approve(grant.id, "admin", unlock);
+    return { ...ctx, node2, grant, done };
+  }
+
+  test("a maintenance node gets the grant and runs the command, and the hub runs nothing", async () => {
+    const answer = { code: 0, stdout: "ok uninstall\n", stderr: "" };
+    const { node2, local, runner, grant, done } = await uninstallOnNode2({ status: 200, body: answer });
+    expect(grant).toMatchObject({ nodeId: "node2", instanceId: "maintenance" });
+    expect(done.maintenance?.result).toBe("done");
+    expect(node2.calls.filter((call) => call.path.endsWith("/run"))).toEqual([
+      { method: "POST", path: `/api/ssh/grants/${grant.id}/run`, json: { command: "uninstall" } },
+    ]);
+    expect(local.paths()).toEqual([]);
+    expect(runner.calls).toHaveLength(0);
+  });
+
+  test("a maintenance node that is too old for the run route fails the maintenance with a plain text", async () => {
+    const { done } = await uninstallOnNode2({ status: 404, body: { error: "not found" } });
+    expect(done.maintenance?.result).toBe("failed");
+    expect(done.maintenance?.detail).toContain("the node node2 is too old to run maintenance: update it first");
+  });
 
   test("a maintenance grant goes to local with the provisioner blob and no requestId", async () => {
     const { service, keys, local } = await maintenanceSetup();

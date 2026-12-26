@@ -248,7 +248,7 @@ function nodeApp({ cfg, deps, auth, dirOwner }: LoadedNode, parts: Omit<NodePart
     streamTimers: deps.streamTimers,
     sshNode,
     mountSsh: (api) => {
-      mountSshRoutes(api, sshNode);
+      mountSshRoutes(api, { ...sshNode, runSsh: deps.driver.maintenanceSsh });
     },
     sessionWatch: parts.sessionWatch,
     processWatches: parts.processWatches,

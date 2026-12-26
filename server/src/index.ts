@@ -1,7 +1,7 @@
 import { generateSecret } from "./auth/node";
 import { authentikSetupMain } from "./authentik";
 import { applyLocal, loadConfigFile, resolveConfigPath } from "./config/file";
-import { ConfigError } from "./config/parse";
+import { ConfigError, isHubOnly } from "./config/parse";
 import type { Config } from "./config/parse";
 import { startHub } from "./hubmain";
 import { runAsPolicyFor, withDefaultCeiling } from "./instances";
@@ -84,7 +84,7 @@ try {
   // Without allowed_run_as, a root node keeps every account, as before the key existed. A non-root one runs as itself.
   const runCfg = withDefaultCeiling(cfg, machine.isRoot() ? "any" : [cfg.serviceUser]);
   const driver = linuxDriver(runCfg, machine, runAsPolicyFor(runCfg, currentActor));
-  if (runCfg.mode === "hub" && runCfg.scope === "user") console.warn(USER_SCOPE_HUB_WARNING);
+  if (runCfg.mode === "hub" && runCfg.scope === "user" && !isHubOnly(runCfg)) console.warn(USER_SCOPE_HUB_WARNING);
   running = runCfg.mode === "node" ? await startNode(runCfg, { driver }) : await startHub(runCfg, { driver });
 } catch (caught) {
   console.error(`startup failed: ${(caught as Error).message}`);

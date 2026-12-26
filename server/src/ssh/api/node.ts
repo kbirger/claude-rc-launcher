@@ -10,6 +10,7 @@ import {
   probeGrant,
   rejectRequest,
   resetGrants,
+  runGrant,
   scanHost,
   setTargets,
   signResult,
@@ -22,6 +23,8 @@ import type { SshManagedVariables, SshNodeVariables } from "./handlers/node";
 // are in `NodeGrantManager` (ssh/node/NodeGrantManager.ts): the routes parse a request, call it and map a `NodeGrantError`.
 // The broker is the other way round: the node CLI asks for access, the node tells the hub with an `ssh.request` event,
 // and the hub answers through `POST /grants` (with the request id) or `POST /requests/:id/reject`.
+// `POST /grants/:id/run` runs one command of the provisioner script through a maintenance grant of the hub. A hub in
+// another account or on another machine cannot use the files of the grant, so the node runs `ssh` for it.
 // A node that has no SSH wiring mounts `unsupportedSshApi` instead, and its grant routes answer 501.
 // The managed routes (`sshManagedApi`) are a separate router. A managed target is a machine that runs the launcher as a
 // node of this hub. The hub reads the sshd host key of the node and asks the node to add a key line to the
@@ -54,6 +57,7 @@ export function sshNodeApi(deps: {
   app.post("/requests/:requestId/reject", rejectRequest);
   app.put("/targets", setTargets);
   app.post("/grants/:id/probe", probeGrant);
+  app.post("/grants/:id/run", runGrant);
   app.delete("/grants/:id", closeGrant);
   app.post("/sign-result", signResult);
   app.post("/reset", resetGrants);

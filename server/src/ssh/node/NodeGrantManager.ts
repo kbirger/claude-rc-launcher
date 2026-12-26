@@ -1,6 +1,9 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { NO_WAITING_REQUEST } from "../constants";
+import { parseCommand } from "../provisioner";
+import { MAINTENANCE_INSTANCE, RUN_TIMEOUT_MS } from "../sshrunner";
+import type { SshRun, SshRunner } from "../sshrunner";
 import { ensureTopFolder, MAX_SOCKET_PATH, removeQuietly } from "./files";
 import type { Chown } from "./files";
 import type { GrantAgentOptions } from "./GrantAgent";
@@ -64,6 +67,8 @@ export interface NodeGrantDeps {
   signs: PendingSigns;
   platform: GrantPlatform;
   probe: (config: string, targetId: string) => Promise<{ code: number; stderr: string }>;
+  /** Runs one `ssh` child process on this machine, for a maintenance grant. */
+  runSsh: SshRunner;
   signTimeoutMs: number;
   /** Changes the owner of the staged socket of an agent. For tests. */
   chown?: Chown;
@@ -75,6 +80,8 @@ interface Grant {
   /** The folder of the instance: it holds the three files of the grant. */
   folder: string;
   targetId: string;
+  /** True for a grant of the hub itself, which no instance asked for. */
+  maintenance: boolean;
 }
 
 function grantFilePath(folder: string, grantId: string, suffix: string): string {
@@ -118,7 +125,8 @@ export class NodeGrantManager {
     const setup = await platform.prepare(folder, request.instanceId);
     if (!setup.ok) throw new NodeGrantError(409, setup.reason);
     const agent = this.makeAgent(request, folder, setup.owner);
-    this.grants.set(request.grantId, { agent, folder, targetId: request.targetId });
+    const maintenance = request.instanceId === MAINTENANCE_INSTANCE;
+    this.grants.set(request.grantId, { agent, folder, targetId: request.targetId, maintenance });
     let result: AccessResult;
 
     try {
@@ -216,6 +224,19 @@ export class NodeGrantManager {
     const grant = this.grants.get(grantId);
     if (!grant) throw new NodeGrantError(404, "no such grant");
     return await this.deps.probe(grantFilePath(grant.folder, grantId, ".config"), grant.targetId);
+  }
+
+  /**
+   * Runs one command of the provisioner script through a maintenance grant, with the files and the agent of that grant
+   * only. 400 for a command that the script does not have, 404 for an unknown grant and 409 for a grant of an instance.
+   */
+  async run(grantId: string, command: string): Promise<SshRun> {
+    if (parseCommand(command) === undefined) throw new NodeGrantError(400, "the command is not valid");
+    const grant = this.grants.get(grantId);
+    if (!grant) throw new NodeGrantError(404, "no such grant");
+    if (!grant.maintenance) throw new NodeGrantError(409, "the grant is not a maintenance grant");
+    const config = grantFilePath(grant.folder, grantId, ".config");
+    return await this.deps.runSsh(config, grant.targetId, command, RUN_TIMEOUT_MS);
   }
 
   /** Settles a sign request: 404 for an unknown id, then 400 for a signature that is not 64 bytes. */

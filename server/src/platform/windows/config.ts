@@ -18,4 +18,5 @@ export const WINDOWS_CONFIG_DEFAULTS: ConfigDefaults = {
   serviceUser: () => os.userInfo().username,
   serviceHome: () => os.homedir(),
   claudeBin: (home) => path.win32.join(home, ".local", "bin", "claude.exe"),
+  processAccount: () => ({ name: os.userInfo().username, home: os.homedir() }),
 };

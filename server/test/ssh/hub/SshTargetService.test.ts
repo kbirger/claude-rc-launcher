@@ -18,6 +18,8 @@ interface FakeOptions {
   authorizeFails?: Error;
   /** A pending maintenance grant blocks the target. */
   busy?: boolean;
+  /** The host that runs the maintenance. Default: `local`. */
+  maintenanceNode?: string | undefined;
 }
 
 async function setup(options: FakeOptions = {}) {
@@ -27,6 +29,7 @@ async function setup(options: FakeOptions = {}) {
   const authorized: (string[] | undefined)[] = [];
   const requested: unknown[] = [];
   const service = {
+    maintenanceNode: "maintenanceNode" in options ? options.maintenanceNode : "local",
     maintenanceFor: () => (options.busy ? { id: "g" } : undefined),
     pushTargets: () => Promise.resolve(),
     authorizeManaged: (_id: string, nodes?: string[]) => {
@@ -151,6 +154,23 @@ describe("SshTargetService.setNodeAccess", () => {
     expect(await domain.setNodeAccess("node1", { enabled: false, sourceAddress: "" })).toEqual({ pushed: true });
     const unknown = await refusal(domain.setNodeAccess("nope", { enabled: false, sourceAddress: "" }));
     expect(statusOf(unknown)).toBe(404);
+  });
+
+  test("with a maintenance node, only a change of that node makes provisioners stale", async () => {
+    const { domain, targets } = await setup({ maintenanceNode: "node2" });
+    await targets.add({ ...external, id: "t1", port: 22 });
+    await targets.setProvisioner("t1", { fingerprint: "SHA256:x", script: "/home/u/p.sh", source: "10.0.0.2" });
+    expect(domain.status().maintenanceNode).toBe("node2");
+    expect(await domain.setNodeAccess("local", { enabled: true, sourceAddress: "10.0.0.8" })).toEqual({ pushed: true });
+    expect(await domain.setNodeAccess("node2", { enabled: true, sourceAddress: "10.0.0.7" })).toEqual({
+      pushed: true,
+      staleProvisioners: ["t1"],
+    });
+  });
+
+  test("the status of a hub without a maintenance node names none", async () => {
+    const { domain } = await setup({ maintenanceNode: undefined });
+    expect(domain.status()).not.toHaveProperty("maintenanceNode");
   });
 });
 

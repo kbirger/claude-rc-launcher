@@ -8,13 +8,15 @@ import { NO_WAITING_REQUEST } from "../constants";
 import { namesOtherKeyFile, needsSshdCheck } from "../keyfile";
 import { formatCommand, validSources } from "../provisioner";
 import type { ProvisionerAnswer, ProvisionerCommand } from "../provisioner";
+import { MAINTENANCE_INSTANCE } from "../sshrunner";
+import type { SshRunner } from "../sshrunner";
 import { authorizedKeysLine, TargetError } from "../TargetStore";
 import type { Target, TargetStore } from "../TargetStore";
 import { GrantError } from "./GrantStore";
 import type { Grant, GrantStore, Maintenance, MaintenanceAction } from "./GrantStore";
 import { KeyError } from "./KeyError";
-import { runProvisioner } from "./maintenance";
-import type { SshRunner } from "./maintenance";
+import { readNodeRun, runProvisioner } from "./maintenance";
+import { NO_MAINTENANCE_NODE } from "./MaintenancePlanner";
 import type { MaintenancePlanner } from "./MaintenancePlanner";
 import { NodeError } from "./NodeError";
 import type { SshKeys } from "./SshKeys";
@@ -40,8 +42,8 @@ const SCRIPT_TIMEOUT_MS = 90_000;
 const DEAUTHORIZE_TIMEOUT_MS = 10_000;
 const MAX_DETAIL = 200;
 const STOPPED_WAITING = "The session stopped waiting. Ask the session to request again.";
-/** The instance id of a maintenance grant. A real instance id has 12 hex characters, so it never matches one. */
-export const MAINTENANCE_INSTANCE = "maintenance";
+/** The time that a node gets for its answer after the time limit of the `ssh` run itself. */
+const RUN_ANSWER_MS = 5_000;
 export const MAINTENANCE_BUSY = "a maintenance request waits for this target";
 export const OUT_OF_DATE = "the change is out of date: start it again";
 /** The time that the `commit` of a maintenance run gets. The grant lasts one minute, and the restore needs time too. */
@@ -70,8 +72,10 @@ export interface SshServiceDeps {
   notifyClose?: (grant: Grant) => void;
   /** Called once for each new maintenance request. A throw is audited and does not fail the request. */
   notifyMaintenance?: (grant: Grant, target: Target) => void;
-  /** Runs one `ssh` child process for a maintenance grant. The driver gives the real one. */
+  /** Runs one `ssh` child process on the hub machine, for a maintenance grant of the host `local`. */
   runSsh: SshRunner;
+  /** The host that gets the maintenance grants and runs `ssh` for them. Undefined when the hub names none. */
+  maintenanceNode: string | undefined;
   /** The checks of a maintenance action before its grant. */
   planner: Pick<MaintenancePlanner, "plan">;
   /** The timers of the commit time limit. Default: real timers. */
@@ -298,6 +302,11 @@ function failedOutcome(why: string, changed: boolean, restored?: Restore): Outco
 export class SshService {
   constructor(private readonly deps: SshServiceDeps) {}
 
+  /** The host that runs `ssh` for maintenance, so a provisioner allows its source address only. */
+  get maintenanceNode(): string | undefined {
+    return this.deps.maintenanceNode;
+  }
+
   /** A node event whose name starts with `ssh.`. It never throws, and it does not wait for the work. */
   onNodeEvent(hostId: string, event: string, data: unknown): void {
     let work: Promise<void> | undefined;
@@ -523,7 +532,7 @@ export class SshService {
     });
     if (!isOk(reply.status)) throw new Error(errorText(reply.body, reply.status));
     const files = grantFiles(reply.body);
-    // The hub runs ssh with the config file of a maintenance grant: without it there is nothing to run.
+    // A maintenance grant runs ssh with its config file: without it there is nothing to run.
     if (grant.maintenance && !files.config) throw new Error("the node gave no config file for the grant");
     return files;
   }
@@ -543,7 +552,7 @@ export class SshService {
   }
 
   /**
-   * Makes a pending maintenance grant for the node `local`: one action of the provisioner script on an external target.
+   * Makes a pending maintenance grant for the maintenance node: one action of the provisioner script on an external target.
    * Only the hub calls this, for an admin. It checks every precondition first, and it refuses a second request for the
    * same target while one is pending, active or running. The owner approves the grant with a new unlock.
    */
@@ -551,8 +560,10 @@ export class SshService {
     const target = this.needTarget(input.targetId);
     const maintenance = this.deps.planner.plan(target, input.action, input.toNodes);
     if (this.maintenanceFor(target.id)) throw new TargetError(409, MAINTENANCE_BUSY);
+    const nodeId = this.deps.maintenanceNode;
+    if (nodeId === undefined) throw new TargetError(409, NO_MAINTENANCE_NODE);
     const grant = this.deps.grants.request({
-      nodeId: LOCAL_HOST,
+      nodeId,
       instanceId: MAINTENANCE_INSTANCE,
       targetId: target.id,
       maintenance,
@@ -770,7 +781,7 @@ export class SshService {
    * the exit code and the answer word only.
    */
   private async runStep(grant: Grant, config: string, command: ProvisionerCommand): Promise<StepRun> {
-    const run = this.deps.runSsh;
+    const run = grant.nodeId === LOCAL_HOST ? this.deps.runSsh : this.nodeRunner(grant);
     const seen: { code?: number } = {};
 
     const runner: SshRunner = async (...args) => {
@@ -790,6 +801,18 @@ export class SshService {
       this.maintenanceNote(grant, `event=run command=${command.kind} code=${seen.code ?? "none"} answer=none`);
       return { ...seen, error: message(error) };
     }
+  }
+
+  /** The runner of a grant on another machine: the node runs `ssh` with the files that it wrote for the grant itself. */
+  private nodeRunner(grant: Grant): SshRunner {
+    return async (_config, _targetId, command, timeoutMs) =>
+      readNodeRun(
+        grant.nodeId,
+        await this.nodeCall(grant.nodeId, "POST", `/grants/${grant.id}/run`, {
+          json: { command },
+          timeoutMs: timeoutMs + RUN_ANSWER_MS,
+        }),
+      );
   }
 
   private maintenanceNote(grant: Grant, text: string): void {
