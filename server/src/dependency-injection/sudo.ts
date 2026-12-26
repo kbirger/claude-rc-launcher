@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isHubOnly } from "../config/parse";
 import type { Config } from "../config/parse";
 import { onError } from "../fallbacks";
 import type { HostRegistry } from "../hosts/HostRegistry";
@@ -76,7 +77,7 @@ export function createHubSudo(wiring: ServiceWiring): HubSudo {
   const changes: SudoChangeService = new SudoChangeService({
     store: new SudoDeviceStore(path.join(cfg.stateDir, "sudo")),
     client,
-    hostIds: () => [LOCAL_HOST, ...hosts.list().map((entry) => entry.host.id)],
+    hostIds: () => [...(isHubOnly(cfg) ? [] : [LOCAL_HOST]), ...hosts.list().map((entry) => entry.host.id)],
     approvals: {
       addChange: (entry) => {
         service.addChange(entry);

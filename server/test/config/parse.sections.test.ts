@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ConfigError, hostUrlProblem, parseConfig } from "../../src/config/parse";
+import { ConfigError, hostUrlProblem, isHubOnly, parseConfig } from "../../src/config/parse";
 import type { ConfigIo } from "../../src/config/parse";
 import { ensureNodeCert } from "../../src/hosts/tls";
 import { LINUX_CONFIG_DEFAULTS } from "../../src/platform/linux/config";
@@ -294,6 +294,56 @@ describe("parseConfig: [instance]", () => {
       list("instance.service_user must be a non-empty string"),
     );
     expect(failure(hub({ instance: "x" }))).toBe(list("instance must be a table"));
+  });
+
+  describe("a hub with local_node none", () => {
+    const account = (name: string, home: string) => ({
+      defaults: { ...LINUX_CONFIG_DEFAULTS, processAccount: () => ({ name, home }) },
+    });
+    const hubAccount = account("claude-rc-hub", "/var/lib/claude-rc-hub");
+
+    test("has the layout of the account that runs the process", () => {
+      const own = parseConfig(hub({ local_node: "none" }), io, hubAccount);
+      expect(isHubOnly(own)).toBe(true);
+      expect(own).toMatchObject({
+        scope: "user",
+        serviceUser: "claude-rc-hub",
+        serviceHome: "/var/lib/claude-rc-hub",
+        unitDir: "/var/lib/claude-rc-hub/.config/systemd/user",
+      });
+      const root = parseConfig(hub({ local_node: "none" }), io, account("root", "/root"));
+      expect(root).toMatchObject({ scope: "system", serviceUser: "root", serviceHome: "/root" });
+    });
+
+    test("refuses an [instance] table", () => {
+      expect(failure(hub({ local_node: "none", instance: { roots: ["/srv"] } }), hubAccount)).toBe(
+        list('instance is not allowed when local_node = "none": the hub runs no sessions'),
+      );
+    });
+
+    test("any other hub keeps the sessions on the hub", () => {
+      expect(isHubOnly(parseConfig(hub(), io, linux))).toBe(false);
+      expect(isHubOnly(parseConfig(hub({ local_node: "embedded" }), io, linux))).toBe(false);
+      expect(failure(hub({ local_node: "off" }))).toBe(list('local_node must be "embedded" or "none"'));
+    });
+
+    test("[ssh] names the maintenance node", () => {
+      const named = hub({ local_node: "none", ssh: { maintenance_node: "aihub" } });
+      expect(parseConfig(named, io, hubAccount).sshMaintenanceNode).toBe("aihub");
+      expect(parseConfig(hub(), io, linux)).not.toHaveProperty("sshMaintenanceNode");
+      expect(parseConfig(hub({ ssh: { maintenance_node: "local" } }), io, linux).sshMaintenanceNode).toBe("local");
+      expect(failure(hub({ local_node: "none", ssh: { maintenance_node: "local" } }), hubAccount)).toBe(
+        list('ssh.maintenance_node cannot be "local" when local_node = "none"'),
+      );
+      expect(failure(hub({ ssh: { maintenance_node: "no such id!" } }))).toContain("ssh.maintenance_node must match");
+      expect(failure(hub({ ssh: { bogus: 1 } }))).toContain("ssh.bogus");
+    });
+
+    test("a node file refuses both keys", () => {
+      const text = failure(nodeFile({ local_node: "none", ssh: {} }));
+      expect(text).toContain("local_node");
+      expect(text).toContain("ssh");
+    });
   });
 
   test("the Windows platform refuses the systemd keys and ignores them otherwise", () => {

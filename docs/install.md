@@ -234,7 +234,7 @@ Add `--interactive` to answer questions instead. On a hub, the script asks `Set 
 
 A single-user node runs as one ordinary account instead of root. It starts sessions only as that account, so a bug in the node or a compromised session gets that account, not the host. Even a stolen hub key gives only that account on this node. It needs root once, for the install. Use it when one account is enough on the host. A node that runs sessions as several accounts stays a root node, limited by [`allowed_run_as`](configuration.md#run-as-policy).
 
-The account must exist and have a home. The move helps only if the account cannot become root by itself: check that it is not in the `docker`, `lxd` or `sudo` group, and that `sudo -l -U <name>` lists no command without a password that can write files or start containers (for example `tee`, `cp`, `sed` or `docker`).
+The account must exist and have a home. To make a new one, give `--create-user <name>` in place of `--user <name>`. The new account has a group and a home of its own (mode 700), no password, no other group and the shell `/bin/bash`. If the account exists already, the script stops. Sign in to Claude once as the new account, and add what the sessions need, such as Git and `gh` credentials. The move helps only if the account cannot become root by itself: check that it is not in the `docker`, `lxd` or `sudo` group, and that `sudo -l -U <name>` lists no command without a password that can write files or start containers (for example `tee`, `cp`, `sed` or `docker`). The script warns about these groups and about `NOPASSWD` lines, and it changes nothing.
 
 Put `deploy/claude-rc-launcher.user.service` and `deploy/node.config.example.toml` next to the script, as in the repository. Run the install as root:
 
@@ -266,6 +266,42 @@ To move an existing root node, for example when one account is enough there, run
 5. Remove the old binary, `sudo rm /usr/local/bin/claude-rc-launcher`, so that a later `sudo claude-rc-launcher elevate update` cannot run the old version. Run that command as `sudo ~<name>/.local/bin/claude-rc-launcher elevate update` from then on.
 
 Active SSH grants end, as on any restart.
+
+### Hub in its own account
+
+A hub can run in an account that has no sessions. Then no session can read the hub key, the SSH vault or the login secrets, and neither the hub nor the node of that machine runs as root. Use it for a new hub. **This setup has not been verified on a real host with systemd yet.**
+
+Put `deploy/claude-rc-launcher.hub.user.service` and the example config next to the script, as in the repository. Then run, as root:
+
+```sh
+sudo deploy/install-binary.sh --service --hub-only path/to/claude-rc-launcher
+```
+
+The flags for authentik and `--trusted-network` work as for any hub. With `--trusted-network`, the separate account does not help against sessions on the same machine: they reach the hub from a trusted address and act as admin.
+
+| Flag | The account of the hub |
+|---|---|
+| none | `claude-rc-hub`. The script makes it if it does not exist |
+| `--create-user <name>` | A new account. The script stops if it exists |
+| `--user <name>` | An account that exists |
+
+The script:
+
+1. Makes the account, if it is new: a system account without a password, a login shell or another group, with the home `/var/lib/<name>` (mode 700).
+2. Puts the binary, the unit, the config and the state in the home of the account, in the layout of a [single-user node](#single-user-node). The config has `local_node = "none"`. Read [A hub without sessions](configuration.md#a-hub-without-sessions).
+3. Runs `loginctl enable-linger` for the account, so that the hub starts at boot.
+
+It refuses the account of a node, because a session of that node could read the keys of the hub. If a hub runs as a system service on the machine, the script installs the new one but does not start it.
+
+For sessions on the same machine, install a node in another account, and pair it like any other node, with the address `https://127.0.0.1:8443`:
+
+```sh
+sudo deploy/install-binary.sh --service --node --user alice path/to/claude-rc-launcher
+```
+
+Each of the two has its own copy of the binary and its own update. The logs of the hub are in `sudo journalctl _UID=$(id -u claude-rc-hub) _SYSTEMD_USER_UNIT=claude-rc-launcher.service`.
+
+There is no command that moves an existing hub with its sessions into this setup.
 
 ## Windows node
 

@@ -71,7 +71,7 @@ interface Output {
 }
 
 /** Starts a hub with fake instances and returns what it wrote to the console while it started. */
-async function start(cfg: Config) {
+async function start(cfg: Config, ownInstances: () => Instances = () => instances) {
   const output: Output = { log: [], warn: [], error: [] };
   const saved = { log: console.log, warn: console.warn, error: console.error };
   console.log = (...parts: unknown[]) => void output.log.push(parts.join(" "));
@@ -80,7 +80,7 @@ async function start(cfg: Config) {
 
   try {
     const hub = await startHub(cfg, {
-      driver: testDriver(cfg, { instances: () => instances, identityFor: undefined }),
+      driver: testDriver(cfg, { instances: ownInstances, identityFor: undefined }),
       oidc: stubOidc,
       cliVerify,
       sshDir: path.join(tmp(), "ssh"),
@@ -213,6 +213,31 @@ describe("startHub: what it serves and stops", () => {
     ]);
     const items = await fetch(url("/api/hosts/local/instances"), { headers: { cookie } });
     expect(await items.json()).toMatchObject([{ name: "hub-one" }]);
+  });
+
+  test("a hub with local_node none shows itself without sessions, and never reads the instances of the driver", async () => {
+    const cfg = hubConfig({ localNode: "none" });
+    const { hub } = await start(cfg, () => {
+      throw new Error("the hub runs no sessions");
+    });
+    const cookie = await mintSessionCookie(cfg, user, Date.now() + 3600_000);
+    const get = (route: string) => fetch(`http://127.0.0.1:${hub.port}/api${route}`, { headers: { cookie } });
+
+    expect(await (await get("/hosts")).json()).toMatchObject([
+      { id: "local", name: "hub", status: "ok", sessions: false, hubOnly: true },
+    ]);
+    expect((await get("/hosts/local/node")).status).toBe(200);
+
+    for (const route of ["/instances", "/folders", "/ssh/status", "/events"]) {
+      const response = await get(`/hosts/local${route}`);
+      expect([route, response.status]).toEqual([route, 404]);
+      expect(await response.json()).toEqual({
+        error: "this hub runs no sessions of its own: choose a node",
+      });
+    }
+
+    const nodes = (await (await get("/ssh/nodes")).json()) as { nodes?: unknown };
+    expect(JSON.stringify(nodes)).not.toContain('"local"');
   });
 
   test("the sudo and ssh routes are mounted", async () => {

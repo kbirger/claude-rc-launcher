@@ -90,6 +90,18 @@ const rowsOf = (store: SessionsStore, id: string) =>
   store.answer().sessions.filter((session) => session.host.id === id);
 
 describe("SessionsStore", () => {
+  test("a hub without sessions has no part for local, and drops a list for it", () => {
+    const bus = testHubBus();
+    const registry = fakeRegistry(["nas"], bus);
+    const store = new SessionsStore({ localName: undefined, registry, presence: fakePresence(bus), bus });
+    const changes: StoreChange[] = [];
+    bus.subscribe("sessions.change", (change) => changes.push(change));
+    store.set("local", list(["a"]));
+    expect(store.answer().hosts.map((host) => host.id)).toEqual(["nas"]);
+    expect(store.answer().sessions).toEqual([]);
+    expect(changes).toEqual([]);
+  });
+
   test("a host with no list and presence online is loading", () => {
     const { store, presence } = build();
     presence.publish("nas", "online");

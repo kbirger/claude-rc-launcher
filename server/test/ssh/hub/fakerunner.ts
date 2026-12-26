@@ -1,4 +1,4 @@
-import type { SshRunner } from "../../../src/ssh/hub/maintenance";
+import type { SshRunner } from "../../../src/ssh/sshrunner";
 
 // A fake runner of the provisioner script for the maintenance tests: it answers like the Linux script, and no ssh runs.
 

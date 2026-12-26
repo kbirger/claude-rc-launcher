@@ -1,3 +1,4 @@
+import os from "node:os";
 import type { ConfigDefaults } from "../../config";
 import { HUB_STATE_DIR } from "../../config";
 
@@ -11,6 +12,10 @@ export const LINUX_CONFIG_DEFAULTS: ConfigDefaults = {
   serviceUser: () => "root",
   serviceHome: (user) => (user === "root" ? "/root" : `/home/${user}`),
   claudeBin: (home) => `${home}/.local/bin/claude`,
+  processAccount: () => {
+    const { username, homedir } = os.userInfo();
+    return { name: username, home: homedir };
+  },
   systemd: {
     unitDir: (scope, home) => (scope === "user" ? `${home}/.config/systemd/user` : "/etc/systemd/system"),
     servicePath: (home) => `${home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,

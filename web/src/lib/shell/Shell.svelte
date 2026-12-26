@@ -16,6 +16,7 @@
     pruneNodes,
     readNodes,
     selectionAfter,
+    sessionHosts,
     toggleNode,
     writeNodes,
     type HostInfo,
@@ -71,6 +72,7 @@
   const latestQ = createQuery(latestQuery);
   const updatesQ = createQuery(updatesQuery);
   const hosts = $derived<HostInfo[]>(hostsQ.data ?? [{ id: "local", name: "local", status: "ok" }]);
+  const workHosts = $derived(sessionHosts(hosts));
   const flow = createStartFlow(remembered());
   let now = $state(new Date());
 
@@ -141,7 +143,8 @@
     ),
   );
 
-  // A remembered or previously selected host that is gone falls back to local. One that is restarting or offline stays.
+  // A remembered or previously selected host that is gone falls back to local, or to the first node when the hub runs no
+  // sessions. One that is restarting or offline stays.
   $effect(() => {
     if (!hostsQ.data) return;
     flow.fallback(selectionAfter(hostsQ.data, flow.selected));
@@ -155,7 +158,7 @@
   }
   $effect(() => {
     if (!hostsQ.data) return;
-    const pruned = pruneNodes(nodes, hostsQ.data);
+    const pruned = pruneNodes(nodes, workHosts);
     if (pruned.length !== nodes.length) setNodes(pruned);
   });
 
@@ -169,6 +172,9 @@
     flow,
     get hosts() {
       return hosts;
+    },
+    get sessionHosts() {
+      return workHosts;
     },
     get hostsLoading() {
       return hostsQ.isPending;
@@ -197,9 +203,9 @@
     nodes: {
       // Only nodes that exist count. While the host list loads, or if it fails, a saved choice of another node must not empty the views.
       get selected() {
-        return pruneNodes(nodes, hosts);
+        return pruneNodes(nodes, workHosts);
       },
-      toggle: (id) => setNodes(toggleNode(pruneNodes(nodes, hosts), id)),
+      toggle: (id) => setNodes(toggleNode(pruneNodes(nodes, workHosts), id)),
       clear: () => setNodes([]),
     },
     get latestError() {
@@ -309,7 +315,7 @@
   {#key flow.selected}
     <NewDialog
       host={flow.selected}
-      {hosts}
+      hosts={workHosts}
       onhost={pickHost}
       busyReason={selectedBusy}
       initial={flow.newInitial}

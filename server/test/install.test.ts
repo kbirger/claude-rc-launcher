@@ -1,8 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseConfig } from "../src/config/parse";
+import { isHubOnly, parseConfig } from "../src/config/parse";
 import { LINUX_CONFIG_DEFAULTS } from "../src/platform/linux/config";
 
 const script = path.resolve(import.meta.dir, "../../deploy/install-binary.sh");
@@ -306,6 +315,157 @@ describe.skipIf(process.platform !== "linux")("install-binary.sh --service --nod
   });
 });
 
+describe.skipIf(process.platform !== "linux")("install-binary.sh --hub-only and --create-user", () => {
+  /** A script on the path of the installer, in place of a program that reads or changes the accounts of the machine. */
+  const command = (folder: string, name: string, body: string) => {
+    writeFileSync(path.join(folder, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  };
+
+  /**
+   * A machine where the account of the test does not exist until `useradd` runs, or exists from the start. `useradd`
+   * makes the home and records its arguments. `groups` are the groups of the account.
+   */
+  function machine(options: { exists?: boolean; groups?: string; sudo?: string } = {}) {
+    const { dir, bin, env } = setup();
+    const home = path.join(dir, "home");
+    const fakes = path.join(dir, "fakes");
+    const made = path.join(dir, "useradd.args");
+    mkdirSync(fakes);
+    if (options.exists) mkdirSync(home);
+    command(fakes, "getent", `[ -d "${home}" ] || exit 2; echo '${passwdLine(home)}'`);
+    command(fakes, "useradd", `printf '%s\\n' "$@" > "${made}"; mkdir "${home}"`);
+    command(fakes, "id", `echo "${options.groups ?? "claude-rc-hub"}"`);
+    command(fakes, "sudo", `echo "${options.sudo ?? "not allowed"}"`);
+    return {
+      bin,
+      home,
+      conf: path.join(home, ".config/claude-rc-launcher/config.toml"),
+      env: { ...env, PATH: `${fakes}:${process.env.PATH ?? ""}` },
+      useradd: () => (existsSync(made) ? readFileSync(made, "utf8").trimEnd().split("\n") : undefined),
+    };
+  }
+
+  const hubOnly = ["--service", "--hub-only"];
+
+  test("makes claude-rc-hub, and puts a hub without sessions in its home", () => {
+    const { bin, home, conf, env, useradd } = machine();
+    const outcome = run([...hubOnly, bin], env);
+    expect(outcome.code).toBe(0);
+    const args = useradd() ?? [];
+    expect(args.join(" ")).toStartWith(
+      "--create-home --user-group --groups  --system --home-dir /var/lib/claude-rc-hub",
+    );
+    expect(args.join(" ")).toMatch(/--shell \S*nologin claude-rc-hub$/);
+    expect(mode(home)).toBe(0o700);
+    expect(mode(conf)).toBe(0o600);
+    expect(mode(path.join(path.dirname(conf), "session.secret"))).toBe(0o600);
+    expect(mode(path.join(home, ".local/state/claude-rc-launcher"))).toBe(0o700);
+    const unit = readFileSync(path.join(home, ".config/systemd/user/claude-rc-launcher.service"), "utf8");
+    expect(unit).toContain(`ExecStart=${home}/.local/bin/claude-rc-launcher --config ${conf}`);
+    expect(unit).toContain("NoNewPrivileges=yes");
+    expect(outcome.out).toContain("Would run: loginctl enable-linger claude-rc-hub");
+    expect(outcome.out).toContain("Skipped the sshd drop-in: a hub without sessions");
+    expect(outcome.out).toContain("--service --hub-only --user claude-rc-hub");
+    expect(outcome.out).toContain("oidc-client.secret (mode 600, owned by claude-rc-hub)");
+  });
+
+  test.each([[[] as string[]], [["--trusted-network"]]])("the config with %p parses as a hub-only hub", (flags) => {
+    const { bin, home, conf, env } = machine();
+    expect(run([...hubOnly, ...flags, bin], { ...env, TAILSCALE_BIN: "/nonexistent" }).code).toBe(0);
+    const defaults = { ...LINUX_CONFIG_DEFAULTS, processAccount: () => ({ name: "claude-rc-hub", home }) };
+    const text = readFileSync(conf, "utf8");
+    const cfg = parseConfig(Bun.TOML.parse(text), { readFile: () => "x".repeat(40) }, { defaults });
+    expect(isHubOnly(cfg)).toBe(true);
+    expect([cfg.scope, cfg.stateDir]).toEqual(["user", path.join(home, ".local/state/claude-rc-launcher")]);
+  });
+
+  test("a second run uses the account, and keeps the config and the secret", () => {
+    const { bin, conf, env } = machine();
+    run([...hubOnly, bin], env);
+    const secret = path.join(path.dirname(conf), "session.secret");
+    const before = [readFileSync(conf, "utf8"), readFileSync(secret, "utf8")];
+    const again = run([...hubOnly, bin], env);
+    expect(again.code).toBe(0);
+    expect(again.out).not.toContain("Created the account");
+    expect([readFileSync(conf, "utf8"), readFileSync(secret, "utf8")]).toEqual(before);
+  });
+
+  test("--create-user makes the account of a node with a login shell", () => {
+    const { bin, conf, env, useradd } = machine();
+    const outcome = run(["--service", "--node", "--create-user", "kirill", bin], env);
+    expect(outcome.code).toBe(0);
+    expect(useradd()).toEqual(["--create-home", "--user-group", "--groups", "", "--shell", "/bin/bash", "kirill"]);
+    expect(readFileSync(conf, "utf8")).toContain('service_user = "kirill"');
+    expect(outcome.out).toContain("--service --node --user kirill");
+  });
+
+  test("--create-user stops for an account that exists, and --user for one that does not", () => {
+    const taken = machine({ exists: true });
+    const refused = run([...hubOnly, "--create-user", "kirill", taken.bin], taken.env);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain("the account kirill exists already. To use it, give --user kirill");
+    expect(taken.useradd()).toBeUndefined();
+    const free = machine();
+    const missing = run([...hubOnly, "--user", "kirill", free.bin], free.env);
+    expect(missing.code).toBe(1);
+    expect(missing.out).toContain("there is no account kirill. To make it, use --create-user kirill");
+  });
+
+  test("a refused command makes no account", () => {
+    const { bin, env, useradd } = machine();
+    const cases: [string[], string][] = [
+      [[...hubOnly, "--node", bin], "--hub-only and --node cannot be used together"],
+      [[...hubOnly, "--user", "kirill", "--create-user", "kirill", bin], "not both"],
+      [["--service", "--create-user", "kirill", bin], "--create-user works with --node or --hub-only"],
+      [[...hubOnly, "--create-user", "Bad;Name", bin], "not a valid account name"],
+      [[...hubOnly, "--interactive", bin], "cannot be used with --interactive"],
+      [["--hub-only", bin], "--hub-only requires --service"],
+      [[...hubOnly, "--admin-user", "alex", bin], "--admin-user needs --authentik-url"],
+    ];
+
+    for (const [args, text] of cases) {
+      const outcome = run(args, env);
+      expect(outcome.out).toContain(text);
+      expect(outcome.code).toBe(2);
+    }
+
+    expect(run([...hubOnly, `${bin}-missing`], env).out).toContain("binary not found");
+    expect(useradd()).toBeUndefined();
+  });
+
+  test("one account cannot have a hub and a node", () => {
+    const { bin, env } = machine();
+    expect(run(["--service", "--node", "--create-user", "kirill", bin], env).code).toBe(0);
+    const hub = run([...hubOnly, "--user", "kirill", bin], env);
+    expect(hub.code).toBe(1);
+    expect(hub.out).toContain("belongs to a node. A hub and a node need two accounts");
+    const other = machine();
+    run([...hubOnly, other.bin], other.env);
+    const node = run(["--service", "--node", "--user", "claude-rc-hub", other.bin], other.env);
+    expect(node.code).toBe(1);
+    expect(node.out).toContain("belongs to a hub");
+  });
+
+  test("an existing hub config that would run sessions as the account is refused", () => {
+    const { bin, conf, env } = machine({ exists: true });
+    mkdirSync(path.dirname(conf), { recursive: true });
+    writeFileSync(conf, 'mode = "hub"\n');
+    const outcome = run([...hubOnly, bin], env);
+    expect(outcome.code).toBe(1);
+    expect(outcome.out).toContain('has no local_node = "none"');
+  });
+
+  test("an existing account gets a warning for each way to root", () => {
+    const risky = machine({ exists: true, groups: "kirill docker lxd", sudo: "(ALL) NOPASSWD: ALL" });
+    const { out } = run(["--service", "--node", "--user", "kirill", risky.bin], risky.env);
+    expect(out).toContain("kirill is in the group docker: through it, a session can become root");
+    expect(out).toContain("kirill is in the group lxd");
+    expect(out).toContain("sudo rules without a password (NOPASSWD)");
+    const plain = machine({ exists: true });
+    expect(run([...hubOnly, plain.bin], plain.env).out).not.toContain("become root");
+  });
+});
+
 describe.skipIf(process.platform !== "linux")("install-binary.sh authentik and sudo flags", () => {
   const ISSUER = "https://auth.example.com/application/o/claude-rc-sudo/";
   const TOKEN = "tok-SECRET-1234";
@@ -414,6 +574,40 @@ describe.skipIf(process.platform !== "linux")("install-binary.sh authentik and s
     expect(readFileSync(path.join(fake.rec, "elevate.args"), "utf8")).not.toContain(TOKEN);
     // The environment of the elevate call has no token.
     expect(readFileSync(path.join(fake.rec, "elevate.token"), "utf8")).toBe("");
+  });
+
+  /** The fake binary with a home for the hub account. */
+  function hubAccount() {
+    const fake = fakeBinary();
+    const home = path.join(fake.dir, "home");
+    mkdirSync(home);
+    const conf = path.join(home, ".config/claude-rc-launcher");
+    return { ...fake, conf, env: { ...fake.env, USER_PASSWD_LINE: passwdLine(home) } };
+  }
+
+  const accountFlags = [...hubFlags, "--hub-only", "--user", "kirill"];
+
+  test("--hub-only writes the authentik values in the account's home, and names the sudo values for the nodes", () => {
+    const fake = hubAccount();
+    const outcome = runFake(fake, [...accountFlags, "--sudo"], { AUTHENTIK_TOKEN: TOKEN });
+    expect(outcome.code).toBe(0);
+    expect(fake.args("authentik.args")?.slice(-2)).toEqual(["--write-hub-config", fake.conf]);
+    expect(fake.args("elevate.args")).toBeUndefined();
+    expect(outcome.out).toContain("the hub runs no sessions. Set up sudo on each node");
+    expect(outcome.out).toContain(`--sudo-client-id cid-1 --sudo-key-fingerprint ${FINGERPRINT}`);
+  });
+
+  test("--hub-only refuses --sudo-user, and a link in the config folder", () => {
+    const fake = hubAccount();
+    const user = runFake(fake, [...accountFlags, "--sudo", "--sudo-user", "alice"], { AUTHENTIK_TOKEN: TOKEN });
+    expect(user).toMatchObject({ code: 2 });
+    expect(user.out).toContain("--sudo-user does not work with --hub-only");
+    mkdirSync(fake.conf, { recursive: true });
+    symlinkSync("/nonexistent", path.join(fake.conf, "oidc-client.secret"));
+    const link = runFake(fake, accountFlags, { AUTHENTIK_TOKEN: TOKEN });
+    expect(link.code).toBe(1);
+    expect(link.out).toContain("has a symbolic link");
+    expect(fake.args("authentik.args")).toBeUndefined();
   });
 
   test("a failed authentik-setup stops the install with exit 1 and states what is done", () => {

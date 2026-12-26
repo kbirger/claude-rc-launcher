@@ -108,15 +108,17 @@
           {#if model.staleSource(target)}
             <Alert.Root variant="destructive" role="alert" data-stale-source>
               <Alert.Description class="grid gap-1 [overflow-wrap:anywhere]">
-                {#if model.localOff}
+                {#if model.runnerOff}
                   <span>
-                    Access is turned off for the node local. The hub reaches this target through it, so it cannot change
-                    this target now. Turn on access for local, with its source address, in the list of nodes above.
+                    Access is turned off for the node {model.runnerId}. The hub reaches this target through it, so it
+                    cannot change this target now. Turn on access for {model.runnerId}, with its source address, in the
+                    list of nodes above.
                   </span>
                 {:else}
                   <span>
-                    The source address of the node local changed after the provisioner was installed. The hub cannot
-                    change this target until you install the provisioner again. On your own machine, run:
+                    The provisioner of this target does not allow the source address of the node {model.runnerId}. The
+                    address or the maintenance node changed after the install. The hub cannot change this target until
+                    you install the provisioner again. On your own machine, run:
                   </span>
                   <code class="block rounded border bg-muted p-2 font-mono text-xs select-all">
                     claude-rc ssh target provisioner {target.id} --identity &lt;file&gt;

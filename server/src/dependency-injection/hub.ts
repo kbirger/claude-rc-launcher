@@ -1,11 +1,12 @@
 import type { Hono, MiddlewareHandler } from "hono";
-import { createApp, instanceApi } from "../app";
+import { createApp, hubOnlyApi, instanceApi } from "../app";
 import { loadOrCreateHubKey } from "../auth/hubproof";
 import type { HubKey } from "../auth/hubproof";
 import type { JwtVerifier } from "../auth/jwt";
 import type { OidcClient } from "../auth/oidc";
 import type { PeerResolver } from "../auth/proxy";
 import { userNameOf } from "../auth/user";
+import { isHubOnly } from "../config/parse";
 import type { Config, HostConfig } from "../config/parse";
 import { HostRegistry } from "../hosts/HostRegistry";
 import { hostScoped } from "../hosts/hubTopics";
@@ -18,6 +19,7 @@ import type { HubInstanceFeed, DirOwner, Instances } from "../instances";
 import { instancesEvents } from "../instances/api/handlers/events";
 import type { Cloner } from "../instances/cloner";
 import { refreshDaemonUnits } from "../instances/daemonrefresh";
+import { noInstances } from "../instances/noinstances";
 import type { AdoptDir } from "../instances/ownedir";
 import type { PlatformDriver } from "../platform/driver";
 import type { ServeLimits } from "../serve";
@@ -173,11 +175,21 @@ function announceTrustedNetwork(cfg: Config): void {
   );
 }
 
+/** The backend of the hub's own instances: the one of the driver, or an empty one when the hub runs no sessions. */
+const ownInstances = (cfg: Config, driver: PlatformDriver): Instances =>
+  isHubOnly(cfg) ? noInstances : driver.instances();
+
+/**
+ * The cloner of the hub's own instances. A hub that runs no sessions has none. It throws when the driver can run
+ * commands as a user but cannot trust a folder: that stops the start.
+ */
+const ownCloner = (cfg: Config, driver: PlatformDriver, instances: Instances): Cloner | undefined =>
+  isHubOnly(cfg) ? undefined : instanceCloner(cfg, instances, driver.identityFor);
+
 function refusingParts(cfg: Config, deps: HubDeps): NonNullable<LoadedHub["early"]> {
   const userAuth = buildUserAuth(cfg, deps);
-  const instances = deps.driver.instances();
-  // It throws when the driver can run commands as a user but cannot trust a folder.
-  const cloner = instanceCloner(cfg, instances, deps.driver.identityFor);
+  const instances = ownInstances(cfg, deps.driver);
+  const cloner = ownCloner(cfg, deps.driver, instances);
 
   return { userAuth, instances, cloner };
 }
@@ -208,12 +220,11 @@ type DriverParts = Pick<HubParts, "instances" | "cloner" | "backgroundPlatform" 
 
 function driverParts({ cfg, deps }: LoadedHub, replace: Partial<HubParts>): DriverParts {
   const { driver } = deps;
-  const instances = replaced(replace, "instances", () => driver.instances());
+  const instances = replaced(replace, "instances", () => ownInstances(cfg, driver));
 
   return {
     instances,
-    // It throws when the driver can run commands as a user but cannot trust a folder: that stops the start.
-    cloner: replaced(replace, "cloner", () => instanceCloner(cfg, instances, driver.identityFor)),
+    cloner: replaced(replace, "cloner", () => ownCloner(cfg, driver, instances)),
     backgroundPlatform: replaced(replace, "backgroundPlatform", () => driver.backgroundPlatform?.()),
     processReader: replaced(replace, "processReader", () => driver.processReader()),
   };
@@ -242,10 +253,11 @@ function listParts(
   const { cfg, deps, hosts } = loaded;
   const { instances, presence, bus } = made;
   const seen = presence ?? NO_PRESENCE;
+  const localName = isHubOnly(cfg) ? undefined : cfg.name;
   const sessionsStore = replaced(
     replace,
     "sessionsStore",
-    () => new SessionsStore({ localName: cfg.name, registry: hosts, presence: seen, bus }),
+    () => new SessionsStore({ localName, registry: hosts, presence: seen, bus }),
   );
   // The hub's own index, process watches and instance index publish on the hub bus with the host `local`.
   const localSink = hostScoped(bus, LOCAL_HOST);
@@ -269,7 +281,7 @@ function listParts(
   const background = replaced(replace, "background", () => new BackgroundSessions(instances));
   const instanceFeed = replaced(replace, "instanceFeed", () =>
     hubInstanceFeed({
-      localName: cfg.name,
+      localName,
       registry: hosts,
       presence: seen,
       bus,
@@ -468,11 +480,25 @@ export function hubLifecycle(parts: HubLifecycleParts) {
 
 type Assembled = Omit<HubParts, "app" | "lifecycle">;
 
-function lifecycleOf(parts: Assembled): HubLifecycle {
+/** The indexes of the hub's own sessions and instances. A hub that runs no sessions starts no poll for them. */
+function ownIndexes(cfg: Config, { sessionIndex, instanceFeed }: Assembled) {
+  if (!isHubOnly(cfg)) return { sessionIndex, instanceFeed };
+  const unstarted = (part: { stop(): void }) => ({
+    start: () => {},
+    stop: () => {
+      part.stop();
+    },
+  });
+
+  return { sessionIndex: unstarted(sessionIndex), instanceFeed: unstarted(instanceFeed) };
+}
+
+function lifecycleOf(cfg: Config, parts: Assembled): HubLifecycle {
   const { localSsh, hubSsh, latest, instances } = parts;
 
   return hubLifecycle({
     ...parts,
+    ...ownIndexes(cfg, parts),
     releaseLookup: () => latest?.get() ?? Promise.resolve(),
     daemonRefresh: () => refreshDaemonUnits(instances),
     announceLocal: () => {
@@ -481,10 +507,10 @@ function lifecycleOf(parts: Assembled): HubLifecycle {
   });
 }
 
-/** The host routes, on the API of this machine, the host `local`. */
-function hubForwarding(loaded: LoadedHub, parts: Assembled) {
-  const { cfg, deps, hosts, dirOwner } = loaded;
-  const { localSsh, update, clientVersions, cloner, latest, tracking, sessionsStore, instanceFeed } = parts;
+/** The API of this machine, the host `local`. On a hub that runs no sessions, it is only the version and the update. */
+function localApi({ cfg, deps, dirOwner }: LoadedHub, parts: Assembled): Hono {
+  const { localSsh, update, clientVersions, cloner, instanceFeed } = parts;
+  if (isHubOnly(cfg)) return hubOnlyApi(new NodeService({ name: cfg.name, clone: false, update }));
   const node = new NodeService({ name: cfg.name, clone: cloner !== undefined, update, clientVersions });
   const routes = hostRouteObjects({
     cfg,
@@ -494,7 +520,8 @@ function hubForwarding(loaded: LoadedHub, parts: Assembled) {
     backgroundPlatform: parts.backgroundPlatform,
     run: deps.driver.run,
   });
-  const local = instanceApi({
+
+  return instanceApi({
     cfg,
     instances: localSsh.instances,
     node,
@@ -507,10 +534,16 @@ function hubForwarding(loaded: LoadedHub, parts: Assembled) {
     sshUsable: localSsh.sshUsable,
     routes,
   });
+}
+
+/** The host routes, with the API of this machine as the host `local`. */
+function hubForwarding(loaded: LoadedHub, parts: Assembled) {
+  const { cfg, deps, hosts } = loaded;
+  const { latest, tracking, sessionsStore } = parts;
 
   return forwardingRouter({
     cfg,
-    local,
+    local: localApi(loaded, parts),
     registry: hosts,
     probeTimeoutMs: deps.probeTimeoutMs,
     requestTimeoutMs: deps.requestTimeoutMs,
@@ -621,5 +654,5 @@ export function assembleHub(loaded: LoadedHub, given: Partial<HubParts> = {}): H
     staticHandler: web,
   };
 
-  return { ...parts, app: hubApp(loaded, parts), lifecycle: lifecycleOf(parts) };
+  return { ...parts, app: hubApp(loaded, parts), lifecycle: lifecycleOf(loaded.cfg, parts) };
 }
