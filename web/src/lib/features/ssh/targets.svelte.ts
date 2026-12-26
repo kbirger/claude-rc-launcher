@@ -116,7 +116,8 @@ export class TargetListModel {
   #editing = $state<string | null>(null);
   // The text of the hub when it refused the retire request, by target id. The owner can still retire without cleanup.
   readonly #refused = $state<Record<string, string>>({});
-  readonly #local = $derived(this.#findLocal());
+  // The node that runs the maintenance, as the hub names it.
+  readonly #runner = $derived(this.#findRunner());
 
   constructor(opts: { client: QueryClient }) {
     this.#queries = createQueries(opts.client);
@@ -154,9 +155,14 @@ export class TargetListModel {
     return this.#mutations.reinstall.isPending;
   }
 
-  /** True when access is off for the node local. */
-  get localOff() {
-    return this.#local?.enabled === false;
+  /** The id of the node that runs the maintenance. */
+  get runnerId() {
+    return this.#queries.status.data?.maintenanceNode ?? "local";
+  }
+
+  /** True when access is off for the node that runs the maintenance. */
+  get runnerOff() {
+    return this.#runner?.enabled === false;
   }
 
   pendingOf = (target: Target) => pendingMaintenance(this.#queries.grants.data ?? [], target);
@@ -165,13 +171,13 @@ export class TargetListModel {
 
   refusedOf = (target: Target): string | undefined => this.#refused[target.id];
 
-  /** The provisioner line allows the source address of the node local as it was at the install. */
+  /** The provisioner line allows the source address of the maintenance node as it was at the install. */
   staleSource = (target: Target) => {
-    const local = this.#local;
+    const runner = this.#runner;
     return (
       hasProvisioner(target) &&
-      local !== undefined &&
-      (!local.enabled || local.sourceAddress !== target.provisionerSource)
+      runner !== undefined &&
+      (!runner.enabled || runner.sourceAddress !== target.provisionerSource)
     );
   };
 
@@ -215,8 +221,8 @@ export class TargetListModel {
       this.#notice = waitingNotice(target, "install");
     });
 
-  #findLocal() {
-    return this.#queries.status.data?.nodes.find((node) => node.host === "local");
+  #findRunner() {
+    return this.#queries.status.data?.nodes.find((node) => node.host === this.runnerId);
   }
 
   async #run(action: () => Promise<unknown>) {

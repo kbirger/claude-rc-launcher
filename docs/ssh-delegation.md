@@ -526,7 +526,7 @@ The install needs a private key of your own that already logs in to the target. 
 
 The install also needs these conditions:
 
-- The node `local` has SSH access on, with a source address. For a `dropbear` target, that address must be an IP address.
+- The maintenance node has SSH access on, with a source address. It is the host `local`, or the node that `ssh.maintenance_node` names in the [configuration](configuration.md#the-configuration-file). A hub without sessions has no maintenance node until you name one. For a `dropbear` target, that address must be an IP address.
 - Every node of the target has an exact source address or host name. The provisioner refuses `*`, `?` and a CIDR range.
 - The hub machine has an `ssh` program.
 
@@ -626,19 +626,19 @@ A failed run does not stop the retire. A key line without its private key is har
 
 If you deny the request or it expires, the retire stops. The target stays `disabled` with both keys. The target card then offers Retire again and Retire without cleanup. Retire without cleanup deletes the target and both keys at once, and it removes nothing from the machine. You then remove the two lines yourself.
 
-If the hub refuses to start the request, the card also offers Retire without cleanup. This happens in several cases. For example, the source address of `local` changed, access for `local` is off, or the hub has no `ssh` program. Then a machine that is gone can still be removed.
+If the hub refuses to start the request, the card also offers Retire without cleanup. This happens in several cases. For example, the source address of the maintenance node changed, its access is off, or the hub has no `ssh` program. Then a machine that is gone can still be removed.
 
 If the hub restarts while a retire waits, the target stays `disabled` with both keys. Send the retire again, or use Retire without cleanup.
 
 ### Repair after a change of the source address of local
 
-The provisioner line allows the source address of the node `local` only. If you change that address, the line is out of date. The hub then refuses every maintenance grant for the target. The card shows a warning with this command:
+The provisioner line allows the source address of the maintenance node only: `local`, or the node that `ssh.maintenance_node` names. If you change that address or name another node, the line is out of date. The hub then refuses every maintenance grant for the target. The card shows a warning with this command:
 
 ```sh
 claude-rc ssh target provisioner <id> --identity <file>
 ```
 
-Run it on your own machine. It installs the provisioner again with the new address. If access for the node `local` is off, turn it on first, with its source address. The answer of `PUT /api/ssh/nodes/local` names the targets that need the repair, in the field `staleProvisioners`.
+Run it on your own machine. It installs the provisioner again with the new address. If access for that node is off, turn it on first, with its source address. The answer of `PUT /api/ssh/nodes/<id>` for it names the targets that need the repair, in the field `staleProvisioners`.
 
 ### Failures and repairs
 
@@ -816,7 +816,7 @@ The hub keeps only the public half of the vault key in the open. So it can lock 
 
 ### A maintenance grant
 
-A maintenance grant uses the provisioner key of a target. The hub runs it itself. No node and no session takes part.
+A maintenance grant uses the provisioner key of a target. No session takes part. The diagram shows a hub that runs `ssh` itself. With `ssh.maintenance_node`, the hub sends each command to that node, and the node runs `ssh` with the files of the grant. The key stays on the hub: the node asks the hub for each signature.
 
 ```mermaid
 sequenceDiagram

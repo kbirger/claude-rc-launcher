@@ -50,6 +50,8 @@ export type SshStatus = {
   /** False when no target has a key yet: the next passphrase is a new one. */
   hasKeys?: boolean;
   nodes: NodeStatus[];
+  /** The host that runs the maintenance of the targets. An older hub does not say it: there it is `local`. */
+  maintenanceNode?: string;
   /** Ids of the targets whose provisioner key needs one re-lock after a recovery. */
   pendingProvisionerRewrap?: string[];
 };

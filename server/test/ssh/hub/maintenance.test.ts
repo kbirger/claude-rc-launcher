@@ -2,9 +2,10 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRunner, runProvisioner } from "../../../src/ssh/hub/maintenance";
-import type { SshRunner } from "../../../src/ssh/hub/maintenance";
+import { readNodeRun, runProvisioner } from "../../../src/ssh/hub/maintenance";
 import { NodeError } from "../../../src/ssh/hub/NodeError";
+import { createRunner } from "../../../src/ssh/sshrunner";
+import type { SshRunner } from "../../../src/ssh/sshrunner";
 
 // The runner spawns a fake `ssh`: a shell script in a temporary folder that records its arguments, its environment and
 // its stdin, and prints a scripted answer. No real ssh runs.
@@ -130,6 +131,34 @@ async function failure(promise: Promise<unknown>): Promise<string> {
 
   throw new Error("no failure");
 }
+
+describe("readNodeRun", () => {
+  const read = (status: number, body: unknown) => () => readNodeRun("pi", { status, body });
+
+  test("gives the run of the node, with the output cut at 4096 characters", () => {
+    expect(read(200, { code: 3, stdout: "a".repeat(5000), stderr: "error x y\n" })()).toEqual({
+      code: 3,
+      stdout: "a".repeat(4096),
+      stderr: "error x y\n",
+    });
+    expect(read(200, { code: 0, stdout: 5 })()).toEqual({ code: 0, stdout: "", stderr: "" });
+  });
+
+  test("each answer without a run is one plain line that names the node", () => {
+    const refusals: [number, unknown, string][] = [
+      [404, { error: "not found" }, "the node pi is too old to run maintenance: update it first"],
+      [404, { error: "no such grant" }, "the node pi refused the run: no such grant"],
+      [200, { stdout: "ok" }, "the node pi gave no valid answer"],
+      [200, null, "the node pi gave no valid answer"],
+      [
+        200,
+        { code: 127, stderr: "ssh: not found" },
+        "the node pi has no ssh program: install the OpenSSH client on that machine",
+      ],
+    ];
+    for (const [status, body, message] of refusals) expect(read(status, body)).toThrow(new NodeError(message));
+  });
+});
 
 describe("runProvisioner", () => {
   test("gives the parsed answer and calls the runner with 15 seconds", async () => {

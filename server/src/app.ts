@@ -23,6 +23,7 @@ import type { NodeStreamState } from "./hosts/NodeStreamState";
 import type { Instances, NodeInstanceFeed } from "./instances";
 import { cloneApi } from "./instances/api/clone";
 import { foldersApi } from "./instances/api/folders";
+import { noSessionsHere } from "./instances/api/handlers/hubonly";
 import { rescanAfterWrite } from "./instances/api/handlers/rescan";
 import { watchInstancesRoute } from "./instances/api/handlers/watch";
 import { guardInstanceWrites } from "./instances/api/handlers/writeguard";
@@ -155,6 +156,15 @@ export function instanceApi(deps: InstanceApiDeps): Hono {
 
   hono.all("*", notFound);
   // A caller that serves these routes by `request()` (the hub list of all sessions) gets the JSON error, not Hono's plain 500.
+  hono.onError(onError);
+  return hono;
+}
+
+/** The routes of the host `local` on a hub that runs no sessions: what the hub says about itself, and its update. */
+export function hubOnlyApi(node: NodeService): Hono {
+  const hono = new Hono();
+  hono.route("/", nodeApi(node));
+  hono.all("*", noSessionsHere);
   hono.onError(onError);
   return hono;
 }

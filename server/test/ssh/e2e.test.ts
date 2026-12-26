@@ -26,14 +26,15 @@ import { startHub } from "../../src/hubmain";
 import type { Instance } from "../../src/instances/types";
 import { DEFAULT_ROLES } from "../../src/roles";
 import { GrantStore } from "../../src/ssh/hub/GrantStore";
-import { createRunner } from "../../src/ssh/hub/maintenance";
 import { SshKeys } from "../../src/ssh/hub/SshKeys";
 import { SshKeyStore } from "../../src/ssh/hub/SshKeyStore";
 import type { SshService } from "../../src/ssh/hub/SshService";
 import { SshVaultStore } from "../../src/ssh/hub/SshVaultStore";
 import { openWithRecovery, openWithX25519, VAULT_INFO } from "../../src/ssh/hub/wrap";
 import { linuxInstallScript } from "../../src/ssh/provisioner";
+import { createRunner } from "../../src/ssh/sshrunner";
 import { TargetStore } from "../../src/ssh/TargetStore";
+import { noMaintenanceSsh } from "../fakemachine";
 import { fakeLinuxSsh } from "../fakessh";
 import { newNodeBus, onNodeEvent } from "../nodebus";
 import { defined, noSkill } from "../support";
@@ -585,6 +586,7 @@ describe("SSH maintenance with a real sshd", () => {
       const events = newNodeBus();
       const local = localSsh({
         nodeSsh: fakeLinuxSsh,
+        runSsh: noMaintenanceSsh,
         cfg,
         instances,
         events,
@@ -606,6 +608,7 @@ describe("SSH maintenance with a real sshd", () => {
         audit: (line) => audit.push(line),
         // This test proves the maintenance run against a real sshd, so it runs the real `ssh`.
         runSsh: createRunner(),
+        maintenanceNode: "local",
       });
       hook.service = service;
       const off = onNodeEvent(events, (event) => {

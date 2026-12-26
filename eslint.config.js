@@ -78,7 +78,7 @@ const REAL_MACHINE = {
     "**/platform/windows/*",
     "**/ssh",
     "**/ssh/node/commands",
-    "**/ssh/hub/maintenance",
+    "**/ssh/sshrunner",
     "**/instances/ghlogin",
     "**/authentik/blueprintfolder",
     "**/authentik/prompt",
@@ -123,7 +123,7 @@ const REAL_MACHINE = {
 };
 // The modules of REAL_MACHINE.group as one pattern. The selector cannot hold a slash, so `\W` and `.` stand for it.
 const REAL_MACHINE_MODULES =
-  "(^|\\W)(platform.(linux|windows)(.\\w+)?|ssh(.node.commands|.hub.maintenance)?|instances.ghlogin|" +
+  "(^|\\W)(platform.(linux|windows)(.\\w+)?|ssh(.node.commands|.sshrunner)?|instances.ghlogin|" +
   "authentik.(blueprintfolder|prompt)|src.(index|wiring|sudocmd))$";
 const REAL_MACHINE_IMPORT_CALL = {
   selector: `ImportExpression[source.value=/${REAL_MACHINE_MODULES}/]`,

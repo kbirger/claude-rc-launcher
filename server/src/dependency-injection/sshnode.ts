@@ -9,6 +9,7 @@ import { ManagedKeyInstaller } from "../ssh/node/ManagedKeyInstaller";
 import { NodeGrantManager } from "../ssh/node/NodeGrantManager";
 import { PendingSigns } from "../ssh/node/PendingSigns";
 import type { NodeSsh, NodeSshFactory, SshManagedRoutes, SshNodeOptions } from "../ssh/node/types";
+import type { SshRunner } from "../ssh/sshrunner";
 
 const DEFAULT_SIGN_TIMEOUT_MS = 10_000;
 
@@ -27,8 +28,8 @@ export function withSigners(driver: Pick<PlatformDriver, "ssh" | "elevateSigners
   };
 }
 
-/** The grant routes of a node, on a grant manager of their own. */
-export function sshGrantRouter(options: SshNodeOptions) {
+/** The grant routes of a node, on a grant manager of their own. `runSsh` runs the `ssh` of a maintenance grant. */
+export function sshGrantRouter(options: SshNodeOptions, runSsh: SshRunner) {
   const { dir, events, broker } = options;
   const signTimeoutMs = options.signTimeoutMs ?? DEFAULT_SIGN_TIMEOUT_MS;
   const grants = new NodeGrantManager({
@@ -38,6 +39,7 @@ export function sshGrantRouter(options: SshNodeOptions) {
     platform: options.grantPlatform,
     createAgent: options.createAgent,
     probe: options.probe ?? probeDefault,
+    runSsh,
     signTimeoutMs,
     ...(options.chown ? { chown: options.chown } : {}),
   });
@@ -55,20 +57,23 @@ export function sshManagedRouter({ runAs, hostKeyFile, sshdReads }: SshManagedRo
 /** The routes under `/ssh` of a node, also of the host `local` of a hub. */
 export function mountSshRoutes(
   api: Hono,
-  { sshManaged, ssh }: { sshManaged?: SshManagedRoutes; ssh?: SshNodeOptions },
+  { sshManaged, ssh, runSsh }: { sshManaged?: SshManagedRoutes; ssh?: SshNodeOptions; runSsh: SshRunner },
 ) {
   // The managed routes come first. A path they do not know falls through to the grant router.
   if (sshManaged) api.route("/ssh", sshManagedRouter(sshManaged));
-  if (ssh) api.route("/ssh", sshGrantRouter(ssh));
+  if (ssh) api.route("/ssh", sshGrantRouter(ssh, runSsh));
   else api.route("/ssh", unsupportedSshApi());
 }
 
 /** The SSH wiring of the host `local` of a hub, with the same SSH routes as a node has. */
-export function localSsh(options: Omit<LocalSshOptions, "mountRoutes"> & { nodeSsh: NodeSshFactory }): LocalSsh {
+export function localSsh({
+  runSsh,
+  ...options
+}: Omit<LocalSshOptions, "mountRoutes"> & { nodeSsh: NodeSshFactory; runSsh: SshRunner }): LocalSsh {
   return createLocalSsh({
     ...options,
     mountRoutes: (api: Hono, node: NodeSsh) => {
-      mountSshRoutes(api, node);
+      mountSshRoutes(api, { ...node, runSsh });
     },
   });
 }

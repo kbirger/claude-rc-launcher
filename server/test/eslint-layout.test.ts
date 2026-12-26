@@ -592,7 +592,7 @@ describe("tests and the real machine builders", () => {
       'export const mod = import("../src/platform/linux");',
       'export const mod = import("../src/platform/windows/wiring");',
       'export const mod = import("../src/ssh");',
-      'export const mod = import("../src/ssh/hub/maintenance");',
+      'export const mod = import("../src/ssh/sshrunner");',
       'export const mod = import("../src/instances/ghlogin");',
       'export const mod = import("../src/index");',
     ];

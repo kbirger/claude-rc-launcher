@@ -138,7 +138,7 @@ A host with the status `ok` can also have `truncated: true`. Then the node sent 
 
 A host that has no rows still gives status 200 for the call. The `unsupported` status does not exist.
 
-`GET /api/hosts` gives each host a field `sessions` (`HostInfo.sessions`). It is `false` when the node has no session files, and `true` otherwise. The web app uses it to hide the Sessions button of an instance.
+`GET /api/hosts` gives each host a field `sessions` (`HostInfo.sessions`). It is `false` when the node has no session files, and `true` otherwise. The web app uses it to hide the Sessions button of an instance. The host `local` also has `hubOnly: true` when the hub [runs no sessions](configuration.md#a-hub-without-sessions). The entry is then only the hub and its update.
 
 A running session in this list and in the sessions stream can have `memory`, in bytes. It is the memory of the session process and all its descendants. On Linux it is the anonymous memory (`RssAnon`), and on Windows the private bytes. A node reads it only while a hub watches. The field is absent for a session that does not run and for an older node. If a read fails or takes more than 3 seconds, the list does not wait for it, and a running session keeps its last number. A session has no field if there is no earlier number, or if a good read finds no processes for it. A move of the number alone updates the list only if it is at least 16 MiB and 5 percent. `GET /instances/:id/sessions` has no `memory`. Read [Session memory and process trees](session-files.md#session-memory-and-process-trees).
 
@@ -290,6 +290,7 @@ A node serves its SSH routes under `/api/ssh`, with bearer token authentication.
 - `POST /requests/:requestId/reject` takes `{reason}` and answers 204. It ends the wait of a session. A bad `reason` gets 400.
 - `PUT /targets` takes `{targets}`, a list of `{id, account, address}`. The node lists these targets to its sessions. The answer is 204.
 - `POST /grants/:id/probe` runs `ssh` with the configuration of the grant. The answer is 200 with the result. An unknown grant gets 404.
+- `POST /grants/:id/run` runs one command of the provisioner script through a maintenance grant. The body is `{command}`. The answer is 200 `{code, stdout, stderr}`, with at most 4096 bytes of each text. A command that the script does not have gets 400, an unknown grant 404, and the grant of an instance 409.
 - `DELETE /grants/:id` ends the agent of a grant and removes its files. The answer is 204.
 - `POST /sign-result` takes `{signId, signature}` or `{signId, error}`. The signature is 64 bytes in base64. The answer is 204. An unknown `signId` gets 404. A bad signature gets 400.
 - `POST /reset` ends every grant on the node. The answer is 204.
@@ -384,15 +385,18 @@ This section lists only the routes and fields of the provisioner key. They are u
 ### Fields
 
 - A target can have `provisionerFingerprint`, `provisionerSource` and `provisionerScript`.
-- `GET /status` has `pendingProvisionerRewrap`, a list of target ids.
+- `GET /status` has `pendingProvisionerRewrap`, a list of target ids. It also has `maintenanceNode`, the id of the host that runs the maintenance, unless the hub has none.
 - In `GET /grants`, a maintenance grant has `maintenance`. It holds `action`, `fromNodes`, `toNodes`, `fromSources`, `toSources`, `result`, `detail` and `started`.
 
 ### Refusals of a maintenance request
 
 The three routes that answer 202 refuse a request in these cases:
 
-- If the hub has no client for the node `local`, the answer is 501.
+The maintenance node is `local`, or the node that `ssh.maintenance_node` names.
+
+- If the hub runs the maintenance itself and has no client for the node `local`, the answer is 501.
+- A hub without a maintenance node, or with one that it does not know, gets 409.
 - A second request for the same target gets 409 "a maintenance request waits for this target".
-- No provisioner, no `ssh` program, or `local` off gets 409.
-- A changed source address of `local`, a key that waits for a re-lock, or no pinned host key gets 409.
+- No provisioner, no `ssh` program on the hub that runs the maintenance itself, or the access of the maintenance node off gets 409.
+- A changed source address of the maintenance node, a key that waits for a re-lock, or no pinned host key gets 409.
 - A node source address that is not exact gets 409.

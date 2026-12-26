@@ -1,5 +1,7 @@
 import type { Hono } from "hono";
+import { isHubOnly } from "../config";
 import type { Config } from "../config";
+import { LOCAL_HOST } from "../shared/hostid";
 import { isObject } from "../shared/requests";
 import { installableRelease, isStale, normalizeVersion, releaseOf, stalestVersion } from "../shared/versions";
 import type { LatestRelease } from "../updates";
@@ -21,6 +23,8 @@ export interface HostInfo {
   stale: boolean;
   target?: string;
   sessions?: boolean;
+  /** Set on `local` when the hub runs no sessions of its own: the entry is only the hub process and its update. */
+  hubOnly?: true;
 }
 
 /** The longest a cached latest release is trusted before the host list asks for a new one (as in `createLatestRelease`). */
@@ -156,11 +160,12 @@ export class HostListing {
 
   private async localInfo(cachedLatest: LatestRelease | undefined): Promise<HostInfo> {
     const { cfg, hubVersion } = this.deps;
+    const latestVersion = cachedLatest ? normalizeVersion(cachedLatest.version) : undefined;
+    const localTarget = releaseOf(latestVersion);
+    if (isHubOnly(cfg)) return this.hubOnlyInfo(localTarget);
     const localBody = await this.localNodeBody();
     const localClient = clientVersionOf(localBody);
     const localPlatform = platformOf(localBody);
-    const latestVersion = cachedLatest ? normalizeVersion(cachedLatest.version) : undefined;
-    const localTarget = releaseOf(latestVersion);
     return {
       id: "local",
       name: cfg.name,
@@ -171,6 +176,20 @@ export class HostListing {
       ...(localPlatform ? { platform: localPlatform } : {}),
       ...staleness(localTarget, hubVersion, localClient),
       ...this.sessionsOf("local"),
+    };
+  }
+
+  /** The entry of a hub that runs no sessions: its version and its update. No client works there, so none is missing. */
+  private hubOnlyInfo(target: string | undefined): HostInfo {
+    const { cfg, hubVersion } = this.deps;
+    return {
+      id: LOCAL_HOST,
+      name: cfg.name,
+      status: "ok",
+      version: hubVersion,
+      ...staleness(target, hubVersion, undefined),
+      sessions: false,
+      hubOnly: true,
     };
   }
 

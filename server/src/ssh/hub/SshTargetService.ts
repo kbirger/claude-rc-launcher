@@ -18,6 +18,7 @@ import { authorizedKeysLine, hasProvisioner, installNotes, SCRIPT_PATH_RE, Targe
 import type { SystemType, Target, TargetState, TargetStore } from "../TargetStore";
 import { GrantError } from "./GrantStore";
 import type { Grant, GrantStore, Maintenance } from "./GrantStore";
+import { NO_MAINTENANCE_NODE } from "./MaintenancePlanner";
 import { NodeError } from "./NodeError";
 import type { SshKeys } from "./SshKeys";
 import type { UnlockSecret } from "./SshKeyStore";
@@ -106,7 +107,7 @@ export type ApproveResult =
 
 export interface NodeAccessResult {
   pushed: boolean;
-  /** For `local` only: the targets whose provisioner no longer allows the source of `local`. */
+  /** For the maintenance node only: the targets whose provisioner no longer allows its source. */
   staleProvisioners?: string[];
 }
 
@@ -161,6 +162,7 @@ export class SshTargetService {
   /** The state of SSH access for `GET /status`. */
   status() {
     const { keys, targets } = this.deps;
+    const { maintenanceNode } = this.deps.service;
     const nodes = this.deps.hostIds().map((host) => {
       const access = targets.nodeAccess(host);
       return { host, enabled: access?.enabled ?? false, sourceAddress: access?.sourceAddress ?? "" };
@@ -178,6 +180,7 @@ export class SshTargetService {
       pendingProvisionerRewrap: keys.pendingRewraps("provisioner"),
       hasKeys: targets.list().some((item) => this.hasOpenKey(item.id)),
       nodes,
+      ...(maintenanceNode ? { maintenanceNode } : {}),
     };
   }
 
@@ -186,8 +189,8 @@ export class SshTargetService {
     if (!this.deps.hostIds().includes(host)) throw new TargetError(404, "no such host");
     await this.deps.targets.setNodeAccess(host, access);
     const pushed = await this.push([host]);
-    if (host !== LOCAL_HOST) return { pushed };
-    // The provisioner line of each target allows the source of `local` at its install only. After a change, the
+    if (host !== this.deps.service.maintenanceNode) return { pushed };
+    // The provisioner line of each target allows the source of the maintenance node at its install only. After a change, the
     // maintenance of those targets is refused until the owner installs the provisioner again.
     const staleProvisioners = this.deps.targets
       .list()
@@ -400,7 +403,7 @@ export class SshTargetService {
   /** The install script of the provisioner, by system type: a dropbear target is a router (Asuswrt-Merlin). */
   provisionerInstallScript(target: Target) {
     this.needInstallable(target);
-    const localSource = this.needLocalSource();
+    const localSource = this.needMaintenanceSource();
     const sources = this.deps.targets.sourcesOf(target);
     if (sources.length === 0)
       throw new TargetError(409, "no node of this target has access enabled with a source address");
@@ -440,7 +443,7 @@ export class SshTargetService {
       // A retire can run while the body arrives: read the target again under the lock.
       const current = this.need(target.id);
       this.needInstallable(current);
-      const source = this.needLocalSource();
+      const source = this.needMaintenanceSource();
       const blob = this.deps.keys.publicLine(current.id, "provisioner").split(" ")[1] ?? "";
       const fingerprint = keyFingerprint(new Uint8Array(Buffer.from(blob, "base64")));
       await this.deps.targets.setProvisioner(current.id, { fingerprint, script, source });
@@ -660,12 +663,14 @@ export class SshTargetService {
     if (!this.hasKey(target.id, "provisioner")) throw new TargetError(409, NO_PROVISIONER_KEY_TEXT);
   }
 
-  /** The source address of the node `local`, or a 409. The hub reaches a target through it. */
-  private needLocalSource(): string {
-    const local = this.deps.targets.nodeAccess(LOCAL_HOST);
-    if (local?.enabled !== true || !local.sourceAddress)
-      throw new TargetError(409, "turn on SSH access for the node local with a source address");
-    return local.sourceAddress;
+  /** The source address of the maintenance node, or a 409. The hub reaches a target through that node. */
+  private needMaintenanceSource(): string {
+    const node = this.deps.service.maintenanceNode;
+    if (node === undefined) throw new TargetError(409, NO_MAINTENANCE_NODE);
+    const access = this.deps.targets.nodeAccess(node);
+    if (access?.enabled !== true || !access.sourceAddress)
+      throw new TargetError(409, `turn on SSH access for the node ${node} with a source address`);
+    return access.sourceAddress;
   }
 
   private installLine(target: Target): string {

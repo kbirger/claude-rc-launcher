@@ -14,7 +14,7 @@ import type { SystemType } from "../../TargetStore";
 
 /** What the router of the grant routes puts on the context. */
 export interface SshNodeVariables {
-  nodeGrants: Pick<NodeGrantManager, "status" | "open" | "probe" | "close" | "settleSign" | "reset">;
+  nodeGrants: Pick<NodeGrantManager, "status" | "open" | "probe" | "run" | "close" | "settleSign" | "reset">;
   nodeSignBroker: Pick<SshBroker, "reject" | "setTargets">;
   nodeKeyscan: typeof keyscanDefault;
 }
@@ -170,6 +170,14 @@ export const probeGrant: Route = async (context) => {
   const grantId = token(context.req.param("id"), "id");
 
   return context.json(await mapped(() => context.var.nodeGrants.probe(grantId)));
+};
+
+export const runGrant: Route = async (context) => {
+  const grantId = token(context.req.param("id"), "id");
+  const { command } = await readObject(context);
+  if (typeof command !== "string") throw new HttpError(400, "command must be a string");
+
+  return context.json(await mapped(() => context.var.nodeGrants.run(grantId, command)));
 };
 
 export const closeGrant: Route = async (context) => {

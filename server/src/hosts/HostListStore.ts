@@ -22,7 +22,8 @@ export interface EmptyHost extends HostName {
 }
 
 export interface HostListStoreOptions {
-  localName: string;
+  /** The name of the host `local`. Undefined on a hub that runs no sessions: the store then has no part for `local`. */
+  localName: string | undefined;
   /** The part of the host registry that the store reads. */
   registry: {
     list(): { host: HostName }[];
@@ -80,7 +81,7 @@ export abstract class HostListStore<List, Part> {
 
   /** Keeps the newest list of `host`. A list of a host that is not local and not in the registry is dropped. */
   protected keep(host: string, list: List): void {
-    if (host !== LOCAL && !this.o.registry.get(host)) return;
+    if (this.nameOf(host) === undefined) return;
     this.lists.set(host, list);
     this.emitHost(host);
   }
@@ -89,18 +90,24 @@ export abstract class HostListStore<List, Part> {
     return this.lists.get(host);
   }
 
-  /** The part of each host: the local node first, then the hosts in registry order. */
+  /** The part of each host: the local node first, when the hub has one, then the hosts in registry order. */
   protected parts(): Part[] {
     const presence = this.o.presence.list();
+    const { localName } = this.o;
     return [
-      this.partOf({ id: LOCAL, name: this.o.localName }, presence),
+      ...(localName === undefined ? [] : [this.partOf({ id: LOCAL, name: localName }, presence)]),
       ...this.o.registry.list().map(({ host }) => this.partOf({ id: host.id, name: host.name }, presence)),
     ];
   }
 
+  /** The name of a host that the store shows, or undefined. */
+  private nameOf(id: string): string | undefined {
+    return id === LOCAL ? this.o.localName : this.o.registry.get(id)?.host.name;
+  }
+
   /** `item` is the presence that caused the change, so the part does not depend on when the watcher updates its list. */
   private emitHost(id: string, item?: Presence): void {
-    const name = id === LOCAL ? this.o.localName : this.o.registry.get(id)?.host.name;
+    const name = this.nameOf(id);
     if (name === undefined) return;
     this.emit({ type: "host", part: this.partOf({ id, name }, item ? [item] : this.o.presence.list()) });
   }

@@ -1,8 +1,10 @@
 import os from "node:os";
 import type { RoleSettings } from "../roles";
+import { HOST_ID_RE, LOCAL_HOST } from "../shared/hostid";
 import { checkUrl } from "./checkurl";
 import { parseHosts } from "./hosts";
 import { InstanceParser } from "./InstanceParser";
+import type { InstanceSettings } from "./InstanceParser";
 import { parseNode } from "./node";
 import { isAbs, isObject, Tbl } from "./Tbl";
 import { parseUserAuth } from "./userauth";
@@ -92,7 +94,19 @@ export interface Config {
   cliAuth?: CliAuthSettings; // hub: present when CLI login is enabled
   sudo?: SudoSettings; // hub: present when sudo approval is set up
   authentik?: AuthentikBlueprintSettings; // hub or node: present on the authentik host only
+  /**
+   * Hub only. `none`: the hub runs no sessions of its own, and the host `local` is only the hub process (its version
+   * and its update). Missing: `embedded`, the hub is a host with sessions too.
+   */
+  localNode?: LocalNodeSetting;
+  /** Hub only: the host that runs `ssh` for maintenance grants. Missing: `local`, or no host when `localNode` is `none`. */
+  sshMaintenanceNode?: string;
 }
+
+export type LocalNodeSetting = "embedded" | "none";
+
+/** True for a hub that runs no sessions of its own. */
+export const isHubOnly = (cfg: Pick<Config, "localNode">): boolean => cfg.localNode === "none";
 
 /**
  * The authentik host: where the update puts the release blueprint, and how it reads authentik back. `folder` holds
@@ -216,6 +230,8 @@ export interface ConfigDefaults {
   serviceUser(): string;
   serviceHome(user: string): string;
   claudeBin(home: string): string;
+  /** The account that this process runs as. A hub without sessions belongs to it. */
+  processAccount(): { name: string; home: string };
   /** The systemd values. Undefined: unitDir and servicePath are "", scope is "system" and sshAuthSock is undefined. */
   readonly systemd?: {
     unitDir(scope: "system" | "user", home: string): string;
@@ -235,9 +251,9 @@ type GeneralSettings = Pick<Config, "mode" | "name" | "port" | "host" | "publicU
 
 /** The fields of `Config` that only one mode has, or that have another meaning in each mode. */
 type ModeSettings = Pick<Config, "stateDir" | "hosts"> &
-  Partial<Pick<Config, "userAuth" | "node" | "cliAuth" | "sudo" | "authentik">>;
+  Partial<Pick<Config, "userAuth" | "node" | "cliAuth" | "sudo" | "authentik" | "localNode" | "sshMaintenanceNode">>;
 
-const HUB_ONLY_KEYS = ["user_auth", "hub_auth", "hosts", "cli_auth", "sudo", "state_dir"];
+const HUB_ONLY_KEYS = ["user_auth", "hub_auth", "hosts", "cli_auth", "sudo", "state_dir", "local_node", "ssh"];
 const NODE_ONLY_KEYS = ["tls", "node_auth"];
 
 const HUB_AUTH_REMOVED =
@@ -284,11 +300,42 @@ function refuseCliLoginWithoutLogin(tbl: Tbl, userAuth: UserAuthSettings | undef
   );
 }
 
+/** `local_node`: whether the hub runs sessions of its own. Missing gives undefined, which means `embedded`. */
+function parseLocalNode(tbl: Tbl): LocalNodeSetting | undefined {
+  const raw = tbl.str("local_node");
+  if (raw === undefined || raw === "embedded" || raw === "none") return raw;
+  tbl.problems.push(`local_node must be "embedded" or "none"`);
+  return undefined;
+}
+
+/** The `[ssh]` table of a hub: the host that runs `ssh` for maintenance grants. */
+function parseMaintenanceNode(tbl: Tbl, localNode: LocalNodeSetting | undefined): string | undefined {
+  const table = tbl.tableOrEmpty("ssh");
+  const node = table.str("maintenance_node");
+  table.finish();
+  if (node !== undefined && !HOST_ID_RE.test(node))
+    tbl.problems.push(`${table.path("maintenance_node")} must match ${HOST_ID_RE.source}`);
+  if (node === LOCAL_HOST && localNode === "none")
+    tbl.problems.push(`${table.path("maintenance_node")} cannot be "local" when local_node = "none"`);
+  return node;
+}
+
 /** The sections of a hub file. The node sections are an error. */
 function parseHubSettings(tbl: Tbl): ModeSettings {
   refuseKeys(tbl, NODE_ONLY_KEYS, "is only allowed in node mode");
   if (tbl.has("hub_auth")) tbl.problems.push(HUB_AUTH_REMOVED);
   tbl.skip("hub_auth");
+  const localNode = parseLocalNode(tbl);
+  const sshMaintenanceNode = parseMaintenanceNode(tbl, localNode);
+  return {
+    ...parseHubServices(tbl),
+    ...(localNode ? { localNode } : {}),
+    ...(sshMaintenanceNode ? { sshMaintenanceNode } : {}),
+  };
+}
+
+/** The state folder, the hosts and the logins of a hub. */
+function parseHubServices(tbl: Tbl): ModeSettings {
   const stateDir = tbl.absStr("state_dir") ?? HUB_STATE_DIR;
   const cliAuth = parseCliAuth(tbl);
   const sudo = parseSudo(tbl);
@@ -307,12 +354,34 @@ function parseHubSettings(tbl: Tbl): ModeSettings {
   };
 }
 
+/**
+ * The instance settings of a hub that runs no sessions. They describe the account of the process, because the update
+ * works in its home: an account other than root has the layout of a user unit. The `[instance]` table is an error, so
+ * that a file that expects sessions on the hub fails.
+ */
+function parseHubOnlyInstance(tbl: Tbl, defaults: ConfigDefaults): InstanceSettings {
+  refuseKeys(tbl, ["instance"], 'is not allowed when local_node = "none": the hub runs no sessions');
+  const account = defaults.processAccount();
+  const scope = account.name === "root" ? "system" : "user";
+  const table = new Tbl({ scope }, "instance", tbl.problems, tbl.io);
+  return new InstanceParser(table, {
+    ...defaults,
+    serviceUser: () => account.name,
+    serviceHome: () => account.home,
+  }).parse();
+}
+
+function parseInstance(tbl: Tbl, mode: Config["mode"], defaults: ConfigDefaults): InstanceSettings {
+  if (mode === "hub" && tbl.v.local_node === "none") return parseHubOnlyInstance(tbl, defaults);
+  return new InstanceParser(tbl.tableOrEmpty("instance"), defaults).parse();
+}
+
 export function parseConfig(raw: unknown, io: ConfigIo, opts: ParseOptions): Config {
   const { defaults } = opts;
   if (!isObject(raw)) throw new ConfigError(["config must be a TOML table"]);
   const tbl = new Tbl(raw, "", [], io);
   const general = parseGeneral(tbl, defaults);
-  const instance = new InstanceParser(tbl.tableOrEmpty("instance"), defaults).parse();
+  const instance = parseInstance(tbl, general.mode, defaults);
   const sections = general.mode === "node" ? parseNodeSettings(tbl, defaults) : parseHubSettings(tbl);
   tbl.finish();
   if (tbl.problems.length) throw new ConfigError(tbl.problems);

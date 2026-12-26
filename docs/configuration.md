@@ -26,6 +26,8 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `name` | hostname | Display name of this host |
 | `port` | `8080` | Listen port |
 | `host` | `0.0.0.0` | Listen address (use `127.0.0.1` if the proxy is local) |
+| `local_node` | `embedded` | Hub only. `embedded`: the hub also runs the sessions of its own machine, as the host `local`. `none`: the hub runs no sessions. See [A hub without sessions](#a-hub-without-sessions) |
+| `ssh.maintenance_node` | `local`, or none with `local_node = "none"` | Hub only. The id of the host that runs `ssh` for the [provisioner key](ssh-delegation.md#the-provisioner-key) |
 | `public_url` | required | External URL; redirect URI is `public_url/auth/callback`; cookie is `Secure` when https |
 | `user_auth.mode` | required | `oidc`, `proxy-jwt` or `trusted-network`. `trusted-network` has no login and admits only trusted addresses: read [Trusted network](authentication.md#trusted-network) |
 | `user_auth.trusted_peers` | `["127.0.0.0/8", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"]` | `trusted-network` only. The addresses and CIDRs whose requests act as `admin`. Only loopback, private, Tailscale (`100.64.0.0/10`) and unique local (`fc00::/7`) ranges are accepted. `[]` is an error |
@@ -76,6 +78,35 @@ The default does not contain `--no-create-session-in-dir`. A server that starts 
 
 The hub keeps its files in the state folder, set by the top-level key `state_dir` (default `/var/lib/claude-rc-launcher`). The folder `<state_dir>/push/` holds the push notifications. It has the file `vapid.json`, which is the key pair of the hub, and the file `subscriptions.json`, which lists the devices and the role of their users. The files have mode 600 and the folder has mode 700. There is no setting for push. The hub uses `public_url` as the VAPID subject. Push needs an https `public_url`. Read [SSH delegation](ssh-delegation.md#notifications).
 
+## A hub without sessions
+
+With `local_node = "none"`, the hub only serves the web page and controls the nodes. It then can run in an account of
+its own, away from every session, so that no session can read the hub key. The sessions of the hub machine run in a
+node with another account. `deploy/install-binary.sh --service --hub-only` sets up such a hub. See
+[Hub in its own account](install.md#hub-in-its-own-account).
+
+- The host `local` stays in the node list, but only as the hub: its version and its update. It has no instances, no
+  sessions, no SSH access and no sudo. The web page leaves it out of the session views and of the New dialog. Its other
+  routes answer 404 `this hub runs no sessions of its own: choose a node`.
+- The `claude-rc` client uses the host `local` by default, so give it the node with `--host <id>`.
+- An `[instance]` table is an error, so that a file that expects sessions on the hub fails at the start.
+- The update works in the home of the account that runs the hub, as on a [single-user node](#user-scope-instancescope--user).
+  A hub that runs as root keeps the layout of a system service.
+- The provisioner key needs `ssh.maintenance_node`, the id of a node. That node must run this release or a later one, and
+  it needs the OpenSSH client. If you add or change the key, install the provisioner of each target again, because the
+  key line allows the address of one host only.
+- `[authentik_blueprint]` belongs in the config of the node on the authentik host. The account of the hub usually cannot
+  write the folder that authentik watches.
+
+```toml
+mode = "hub"
+local_node = "none"
+state_dir = "/var/lib/claude-rc-hub/.local/state/claude-rc-launcher"
+
+[ssh]
+maintenance_node = "homeserver"
+```
+
 ## proxy-jwt keys
 
 With `user_auth.mode = "proxy-jwt"` the hub does not log users in itself; a reverse proxy (Authentik's
@@ -114,8 +145,8 @@ See [Single-user node](install.md#single-user-node).
 User scope cannot run an instance as another user. The web dialog hides the user selector. The API and the CLI
 reject any `user` other than the configured `service_user` with a 400.
 
-A hub must not run in user scope: its sessions would run as the hub's own account and could read the hub key. The
-hub logs a warning at start when it does. **The single-user node has not been verified on a real host yet.**
+A hub with sessions must not run in user scope: its sessions would run as the hub's own account and could read the hub
+key. The hub logs a warning at start when it does. A [hub without sessions](#a-hub-without-sessions) has no such problem.
 
 ## Trusted folders and the run-as user
 

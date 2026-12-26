@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { rename } from "node:fs/promises";
 import path from "node:path";
+import { isHubOnly } from "../config/parse";
 import type { Config } from "../config/parse";
 import { onError } from "../fallbacks";
 import { hostAddressOf } from "../hosts/address";
@@ -18,7 +19,6 @@ import type { LocalSsh } from "../ssh/api/local";
 import { UnlockParser } from "../ssh/api/UnlockParser";
 import { GrantStore } from "../ssh/hub/GrantStore";
 import type { Grant } from "../ssh/hub/GrantStore";
-import type { SshRunner } from "../ssh/hub/maintenance";
 import { MaintenancePlanner } from "../ssh/hub/MaintenancePlanner";
 import { closeMessage, createMaintenanceNotifier, createRequestNotifier } from "../ssh/hub/notify";
 import { PendingPhones } from "../ssh/hub/PendingPhones";
@@ -30,6 +30,7 @@ import { SshTargetService } from "../ssh/hub/SshTargetService";
 import { SshUnlockService } from "../ssh/hub/SshUnlockService";
 import { SshVaultStore } from "../ssh/hub/SshVaultStore";
 import { TargetLocks } from "../ssh/hub/TargetLocks";
+import type { SshRunner } from "../ssh/sshrunner";
 import { TargetStore } from "../ssh/TargetStore";
 import { audit } from "./audit";
 import type { HubDeps } from "./hub";
@@ -51,13 +52,23 @@ export interface LocalSshParts {
   localSsh: Pick<LocalSsh, "instances" | "sshUsable" | "client" | "sudo" | "start" | "stop">;
 }
 
+/** The SSH part of a hub that runs no sessions: no control socket, no grant route and no client for `local`. */
+const noLocalSsh = (instances: Instances): LocalSshParts["localSsh"] => ({
+  instances,
+  sshUsable: () => Promise.resolve(false),
+  start: () => Promise.resolve(),
+  stop: () => Promise.resolve(),
+});
+
 export function localSshParts(
   { cfg, deps, instances, bus }: { cfg: Config; deps: HubDeps; instances: Instances; bus: HubBus },
   replace: Partial<LocalSshParts> = {},
 ): LocalSshParts {
-  const ssh = replaced(replace, "localSsh", () =>
-    localSsh({
+  const ssh = replaced(replace, "localSsh", () => {
+    if (isHubOnly(cfg)) return noLocalSsh(instances);
+    return localSsh({
       nodeSsh: withSigners(deps.driver),
+      runSsh: deps.driver.maintenanceSsh,
       cfg,
       instances,
       // The brokers of `local` publish on the hub bus as a node stream does, with the host `local`.
@@ -65,8 +76,8 @@ export function localSshParts(
       ...(deps.sshDir ? { dir: deps.sshDir } : {}),
       ...(deps.deploySkill ? { deploySkill: deps.deploySkill } : {}),
       onError,
-    }),
-  );
+    });
+  });
 
   return { localSsh: ssh };
 }
@@ -134,6 +145,8 @@ export function sshService(deps: SshServiceWiring, replace: Partial<Pick<SshServ
       new MaintenancePlanner({
         keys: deps.keys,
         targets: deps.targets,
+        maintenanceNode: deps.maintenanceNode,
+        isNode: (hostId) => deps.client(hostId) !== undefined,
         localReady: localReady ?? (() => deps.client(LOCAL_HOST) !== undefined),
         hasSsh: hasSsh ?? (() => Bun.which("ssh") !== null),
       }),
@@ -158,6 +171,10 @@ function sshKeys(sshDir: string): SshKeys {
   return new SshKeys(legacy, vault, retire);
 }
 
+/** The host that runs SSH maintenance. A hub that runs no sessions has none until its configuration names a node. */
+const maintenanceNodeOf = (cfg: Config): string | undefined =>
+  cfg.sshMaintenanceNode ?? (isHubOnly(cfg) ? undefined : LOCAL_HOST);
+
 export function createHubSsh(wiring: ServiceWiring): HubSsh {
   const { cfg, hosts, push, localSsh, lister } = wiring;
   const sshDir = path.join(cfg.stateDir, "ssh");
@@ -179,8 +196,9 @@ export function createHubSsh(wiring: ServiceWiring): HubSsh {
     grants,
     client: (hostId) => sshHostClient(hostId, localSsh.client, (id) => hosts.get(id)?.client),
     audit,
-    // A maintenance grant runs `ssh` on the hub machine through the grant files of the host `local`.
+    // A maintenance grant of the host `local` runs `ssh` on the hub machine, through the grant files of `local`.
     runSsh: wiring.runSsh,
+    maintenanceNode: maintenanceNodeOf(cfg),
     hasSsh: () => Bun.which("ssh") !== null,
     localReady: () => localSsh.client !== undefined,
     ...sshNotifiers(push, grants, lister),

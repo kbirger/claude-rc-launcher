@@ -58,7 +58,7 @@
       <GlobalSessionList
         pane
         selected={key}
-        hosts={shell.hosts}
+        hosts={shell.sessionHosts}
         nodes={shell.nodes.selected}
         host=""
         instance=""
@@ -76,7 +76,7 @@
   <p class="text-muted-foreground">This address has no node or instance. Open the session from the list.</p>
 {:else}
   <GlobalSessionList
-    hosts={shell.hosts}
+    hosts={shell.sessionHosts}
     nodes={shell.nodes.selected}
     {host}
     {instance}

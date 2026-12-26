@@ -13,6 +13,7 @@ import { DEFAULT_ROLES } from "../../../src/roles";
 import { identitiesAnswer, publicKeyBlob } from "../../../src/ssh/agentproto";
 import { FrameReader } from "../../../src/ssh/FrameReader";
 import { TargetStore } from "../../../src/ssh/TargetStore";
+import { noMaintenanceSsh } from "../../fakemachine";
 import { fakeLinuxSsh } from "../../fakessh";
 import { defined, noSkill } from "../../support";
 import { testDriver } from "../../testdriver";
@@ -337,6 +338,7 @@ describe("SSH for the hub-local host", () => {
     });
     const local = localSsh({
       nodeSsh: fakeLinuxSsh,
+      runSsh: noMaintenanceSsh,
       cfg: { scope: "user" } as Config,
       instances: { list: () => Promise.resolve([]) } as never,
       events: newNodeBus(),
