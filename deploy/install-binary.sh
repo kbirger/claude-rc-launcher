@@ -2,7 +2,7 @@
 # Installs the compiled claude-rc-launcher binary onto the system PATH, optionally sets up the
 # systemd service, and restarts the service if it is running.
 #
-#   sudo deploy/install-binary.sh [--service [--node [--user <name>]] [--no-sshd] [--interactive] [--trusted-network [--public-url <url>]]
+#   sudo deploy/install-binary.sh [--service [--node | --hub-only] [--user <name> | --create-user <name>] [--no-sshd] [--interactive] [--trusted-network [--public-url <url>]]
 #       [--authentik-url <url> --public-url <url> [--admin-user <name>]]
 #       [--sudo [--sudo-user <name>]... [--sudo-approver <name>]...
 #           [--sudo-issuer <url> --sudo-client-id <id> (--sudo-key-fingerprint <hex> | --sudo-key-file <path>)]
@@ -22,6 +22,13 @@
 #               node starts at boot, and with --sudo it adds the sudoers line of the account (elevate install
 #               --service-user). After this, the node needs no root. Sessions run as <name> only.
 #               See docs/install.md#single-user-node
+#   --hub-only  with --service: a hub WITHOUT sessions, in an account of its own. The files go to the home of the
+#               account as with --user, and the config has local_node = "none". Without --user or --create-user, the
+#               account is claude-rc-hub, and the script makes it if it does not exist. The sessions of this machine
+#               run in a node with another account. See docs/install.md#hub-in-its-own-account
+#   --create-user <name>  with --node or --hub-only: like --user, but the script makes the account first, and stops if
+#               it exists. The new account has a home with mode 700, no password and no other group. The account of a
+#               hub is a system account in /var/lib without a login shell
 #   --no-sshd   with --service: do not install the sshd drop-in (see below)
 #   --interactive  with --service: ask for the authentik and sudo values (needs a terminal)
 #   --trusted-network  with --service, hub only: a quick start WITHOUT an identity provider. The new config has
@@ -109,8 +116,11 @@ SUDO_APPROVERS=()
 SUDO_DEV_KEYS=()
 SUDO_DEV_FPS=()
 SUDO_DEV_NAMES=()
-# The account of a single-user node (--user). Empty: the service runs as root.
+# The account of a single-user node or of a hub without sessions. Empty: the service runs as root.
 RUN_USER=""
+# Set when the script makes the account itself.
+CREATE_USER=""
+HUB_ONLY=0
 # The flags that need --service. The first one given is named in the error.
 NEEDS_SERVICE=""
 while [ "$#" -gt 0 ]; do
@@ -120,15 +130,17 @@ while [ "$#" -gt 0 ]; do
     --service) SERVICE=1 ;;
     --node) NODE=1 ;;
     --no-sshd) NO_SSHD=1 ;;
+    --hub-only) HUB_ONLY=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --trusted-network) TRUSTED=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --interactive) INTERACTIVE=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --sudo) SUDO=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
     --sudo-fix-sudoers) SUDO_FIX=1; NEEDS_SERVICE=${NEEDS_SERVICE:-$arg} ;;
-    --user|--authentik-url|--public-url|--admin-user|--sudo-issuer|--sudo-client-id|--sudo-key-fingerprint|--sudo-key-file|--sudo-user|--sudo-approver|--sudo-device-key|--sudo-device-fingerprint|--sudo-device-name)
+    --user|--create-user|--authentik-url|--public-url|--admin-user|--sudo-issuer|--sudo-client-id|--sudo-key-fingerprint|--sudo-key-file|--sudo-user|--sudo-approver|--sudo-device-key|--sudo-device-fingerprint|--sudo-device-name)
       { [ "$#" -ge 2 ] && [ "${2#--}" = "$2" ]; } || { echo "error: $arg needs a value" >&2; exit 2; }
       NEEDS_SERVICE=${NEEDS_SERVICE:-$arg}
       case "$arg" in
         --user) RUN_USER=$2 ;;
+        --create-user) CREATE_USER=$2 ;;
         --authentik-url) AK_URL=$2 ;;
         --public-url) PUBLIC_URL=$2 ;;
         --admin-user) ADMIN_USER=$2 ;;
@@ -152,18 +164,28 @@ SRC=${SRC:-"$HERE/../dist/claude-rc-launcher"}
 [ "$NODE" -eq 0 ] || [ "$SERVICE" -eq 1 ] || { echo "error: --node requires --service" >&2; exit 2; }
 [ "$NO_SSHD" -eq 0 ] || [ "$SERVICE" -eq 1 ] || { echo "error: --no-sshd requires --service" >&2; exit 2; }
 [ -z "$NEEDS_SERVICE" ] || [ "$SERVICE" -eq 1 ] || { echo "error: $NEEDS_SERVICE requires --service" >&2; exit 2; }
-[ -z "$RUN_USER" ] || [ "$NODE" -eq 1 ] || { echo "error: --user works on a node only (--node): a hub must not run as the account of its sessions" >&2; exit 2; }
-[ -z "$RUN_USER" ] || [ "$INTERACTIVE" -eq 0 ] || { echo "error: --user cannot be used with --interactive: give the flags" >&2; exit 2; }
+[ "$HUB_ONLY" -eq 0 ] || [ "$NODE" -eq 0 ] || { echo "error: --hub-only and --node cannot be used together: install the hub and the node one after the other, each in its own account" >&2; exit 2; }
+[ -z "$RUN_USER" ] || [ -z "$CREATE_USER" ] || { echo "error: use --user (an existing account) or --create-user (a new one), not both" >&2; exit 2; }
+ACCOUNT_FLAG=--user
+[ -z "$CREATE_USER" ] || { ACCOUNT_FLAG=--create-user; RUN_USER=$CREATE_USER; }
+[ -z "$RUN_USER" ] || [ "$NODE" -eq 1 ] || [ "$HUB_ONLY" -eq 1 ] || { echo "error: $ACCOUNT_FLAG works with --node or --hub-only: a hub must not run as the account of its sessions" >&2; exit 2; }
+[ -z "$RUN_USER" ] && [ "$HUB_ONLY" -eq 0 ] || [ "$INTERACTIVE" -eq 0 ] || { echo "error: $ACCOUNT_FLAG and --hub-only cannot be used with --interactive: give the flags" >&2; exit 2; }
+if [ "$HUB_ONLY" -eq 1 ] && [ -z "$RUN_USER" ]; then
+  # Without an account flag, the hub gets its usual account. An earlier run may have made it.
+  RUN_USER=claude-rc-hub
+  getent passwd "$RUN_USER" >/dev/null || CREATE_USER=$RUN_USER
+fi
 
-# --user: the account, its home and the paths in it. Every file of the node belongs to the account.
+# The account (--user, --create-user, --hub-only), its home and the paths in it. Every file of the service belongs to
+# the account.
 USER_UID=""; USER_GID=""; USER_HOME=""; USER_STATE=""
-if [ -n "$RUN_USER" ]; then
-  [[ "$RUN_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "error: --user $RUN_USER is not a valid account name" >&2; exit 2; }
-  USER_LINE=${USER_PASSWD_LINE:-$(getent passwd "$RUN_USER" || true)}
-  [ -n "$USER_LINE" ] || { echo "error: there is no account $RUN_USER. Create it first (useradd -m $RUN_USER)" >&2; exit 1; }
-  USER_UID=$(cut -d: -f3 <<< "$USER_LINE")
-  USER_GID=$(cut -d: -f4 <<< "$USER_LINE")
-  USER_HOME=$(cut -d: -f6 <<< "$USER_LINE")
+use_account() {
+  local line
+  line=${USER_PASSWD_LINE:-$(getent passwd "$RUN_USER" || true)}
+  [ -n "$line" ] || { echo "error: there is no account $RUN_USER. To make it, use --create-user $RUN_USER" >&2; exit 1; }
+  USER_UID=$(cut -d: -f3 <<< "$line")
+  USER_GID=$(cut -d: -f4 <<< "$line")
+  USER_HOME=$(cut -d: -f6 <<< "$line")
   [ "$USER_UID" != "0" ] || { echo "error: --user must not be root: leave --user out for a root node" >&2; exit 2; }
   [[ "$USER_HOME" == /* ]] && [ -d "$USER_HOME" ] || { echo "error: the home of $RUN_USER ($USER_HOME) is not a folder" >&2; exit 1; }
   PREFIX="$USER_HOME/.local"
@@ -172,6 +194,51 @@ if [ -n "$RUN_USER" ]; then
   SYSTEMD_DIR="$USER_HOME/.config/systemd/user"
   CONFIG_DIR="$USER_HOME/.config/$NAME"
   USER_STATE="$USER_HOME/.local/state/$NAME"
+  refuse_other_role
+}
+# One account has one service. A hub in the account of a node would share it with the sessions of the node, and they
+# could read the hub key.
+refuse_other_role() {
+  local conf="$CONFIG_DIR/config.toml" is_node=0
+  [ -e "$conf" ] || return 0
+  if grep -qE '^[[:space:]]*mode[[:space:]]*=[[:space:]]*"node"' "$conf"; then is_node=1; fi
+  [ "$is_node" -ne "$NODE" ] || return 0
+  echo "error: $conf belongs to a $([ "$is_node" -eq 1 ] && echo node || echo hub). A hub and a node need two accounts: a session of the node could read the keys of the hub" >&2
+  exit 1
+}
+# Makes the account of --create-user: a group and a home of its own (mode 700), no password and no other group. The
+# hub gets a system account without a login shell. A node gets a login shell, because its sessions run commands.
+create_account() {
+  local args=(--create-home --user-group --groups "")
+  command -v useradd >/dev/null 2>&1 || { echo "error: useradd was not found. Make the account $RUN_USER yourself, then use --user $RUN_USER" >&2; exit 1; }
+  if [ "$HUB_ONLY" -eq 1 ]; then
+    args+=(--system --home-dir "/var/lib/$RUN_USER" --shell "$(command -v nologin || echo /usr/sbin/nologin)")
+  else
+    args+=(--shell /bin/bash)
+  fi
+  useradd "${args[@]}" "$RUN_USER" || { echo "error: the account $RUN_USER was not made" >&2; exit 1; }
+}
+# Names each way to root that an existing account has. The script does not change them.
+warn_root_paths() {
+  local group what="the hub"
+  [ "$HUB_ONLY" -eq 1 ] || what="a session"
+  for group in $(id -nG "$RUN_USER" 2>/dev/null || true); do
+    case "$group" in
+      root|sudo|wheel|admin|docker|lxd|incus-admin) echo "warning: $RUN_USER is in the group $group: through it, $what can become root" >&2 ;;
+    esac
+  done
+  if grep -q NOPASSWD <<< "$(sudo -n -l -U "$RUN_USER" 2>/dev/null || true)"; then
+    echo "warning: $RUN_USER has sudo rules without a password (NOPASSWD): through them, $what may become root. See: sudo -l -U $RUN_USER" >&2
+  fi
+}
+if [ -n "$RUN_USER" ]; then
+  [[ "$RUN_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "error: $ACCOUNT_FLAG $RUN_USER is not a valid account name" >&2; exit 2; }
+  # A typing error must not take over the account of somebody else.
+  if [ -z "$CREATE_USER" ]; then use_account
+  elif getent passwd "$RUN_USER" >/dev/null; then
+    echo "error: the account $RUN_USER exists already. To use it, give --user $RUN_USER" >&2
+    exit 1
+  fi
 fi
 # Makes each missing folder of a path below the account's home, owned by the account (mode 700). Existing folders stay
 # as they are.
@@ -185,8 +252,8 @@ make_owned_dir() {
     [ -d "$current" ] || install -d -m 700 -o "$USER_UID" -g "$USER_GID" "$current"
   done
 }
-# Gives a file to the account of --user. Without --user, nothing.
-give_to_user() { [ -z "$RUN_USER" ] || chown "$USER_UID:$USER_GID" "$@"; }
+# Gives a file to the account of --user. Without --user, nothing. It never follows a link: the account owns the folder.
+give_to_user() { [ -z "$RUN_USER" ] || chown -h "$USER_UID:$USER_GID" "$@"; }
 # systemctl for the service: the account's own manager with --user, else the system manager.
 service_systemctl() {
   if [ -n "$RUN_USER" ]; then systemctl --user --machine="$RUN_USER@" "$@"; else systemctl "$@"; fi
@@ -346,6 +413,8 @@ else
   else
     [ -n "$PUBLIC_URL" ] || usage_error "--authentik-url needs --public-url"
   fi
+  [ "$HUB_ONLY" -eq 0 ] || [ "${#SUDO_USERS[@]}" -eq 0 ] ||
+    usage_error "--sudo-user does not work with --hub-only: the hub runs no sessions. Set up sudo on the node of this machine"
   [ -z "$SUDO_ISSUER" ] || usage_error "--sudo-issuer works on a node only: a hub takes it from the authentik setup"
   [ -z "$SUDO_CLIENT_ID" ] || usage_error "--sudo-client-id works on a node only: a hub takes it from the authentik setup"
   [ -z "$SUDO_FP" ] || usage_error "--sudo-key-fingerprint works on a node only: a hub takes it from the authentik setup"
@@ -368,6 +437,16 @@ fi
 if [ "$(uname -s)" = "Linux" ] && [ "$(head -c4 "$SRC" | od -An -c | tr -d ' ')" != '177ELF' ]; then
   echo "error: $SRC is not a Linux executable (ELF)." >&2
   exit 1
+fi
+
+# Every flag and the binary are checked, so a refused command leaves no account behind.
+if [ -n "$CREATE_USER" ]; then
+  create_account
+  use_account
+  chmod 700 "$USER_HOME"
+  echo "Created the account $RUN_USER (home $USER_HOME, no password)"
+elif [ -n "$RUN_USER" ]; then
+  warn_root_paths
 fi
 
 [ -z "$RUN_USER" ] || make_owned_dir "$DEST_DIR"
@@ -403,6 +482,7 @@ fi
 # ---- --service ------------------------------------------------------------------------------
 UNIT_SRC="$HERE/$NAME.service"
 [ -z "$RUN_USER" ] || UNIT_SRC="$HERE/$NAME.user.service"
+[ "$HUB_ONLY" -eq 0 ] || UNIT_SRC="$HERE/$NAME.hub.user.service"
 if [ "$NODE" -eq 1 ]; then CONF_SRC="$HERE/node.config.example.toml"
 elif [ "$TRUSTED" -eq 1 ]; then CONF_SRC="$HERE/config.trusted-network.example.toml"
 else CONF_SRC="$HERE/config.example.toml"; fi
@@ -445,6 +525,18 @@ CONF="$CONFIG_DIR/config.toml"
 SESSION_SECRET_FILE="$CONFIG_DIR/session.secret"
 [ -z "$RUN_USER" ] || make_owned_dir "$CONFIG_DIR"
 mkdir -p "$CONFIG_DIR"
+# --hub-only: the new hub config has no local node and no [instance] table, and its state is in the account's home.
+set_hub_only() {
+  sed -i \
+    -e '/^\[instance\]/,/^$/d' \
+    -e '/^# state_dir = /d' \
+    -e "s|^mode = \"hub\".*|&\nlocal_node = \"none\"                       # the hub runs no sessions: a node in another account does\nstate_dir = \"$USER_STATE\"|" \
+    "$CONF"
+  chmod 600 "$CONF"
+  give_to_user "$CONF"
+  make_owned_dir "$USER_STATE"
+  echo "Set local_node = \"none\" and state_dir = \"$USER_STATE\" in $CONF (mode 600)"
+}
 # --user: the new node config runs in user scope as the account, with its state in the account's home.
 set_user_scope() {
   sed -i \
@@ -462,9 +554,12 @@ if [ ! -e "$CONF" ]; then
   install -m 644 "$CONF_SRC" "$CONF"
   echo "Created $CONF (mode 644, contains no secrets)"
   [ "$TRUSTED" -eq 0 ] || set_trusted_public_url
-  [ -z "$RUN_USER" ] || set_user_scope
+  if [ "$HUB_ONLY" -eq 1 ]; then set_hub_only
+  elif [ -n "$RUN_USER" ]; then set_user_scope; fi
 else
   echo "Keeping existing $CONF"
+  [ "$HUB_ONLY" -eq 0 ] || grep -qE '^[[:space:]]*local_node[[:space:]]*=[[:space:]]*"none"' "$CONF" ||
+    { echo "error: $CONF has no local_node = \"none\", so this hub would run sessions as $RUN_USER. Set it at the top of the file and remove the [instance] table" >&2; exit 1; }
   [ "$TRUSTED" -eq 0 ] || [ -z "$PUBLIC_URL" ] || echo "note: --public-url is not written into an existing $CONF. Set public_url there yourself."
 fi
 # A config without login (written by --trusted-network, or switched by hand) needs no secret.
@@ -477,15 +572,19 @@ if [ "$NODE" -eq 0 ] && [ "$IS_TRUSTED" -eq 0 ]; then
     else
       SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
     fi
-    ( umask 077; printf '%s\n' "$SECRET" > "$SESSION_SECRET_FILE" )
-    chmod 600 "$SESSION_SECRET_FILE"
+    # Written next to the destination and renamed over it, so the write never follows a link of the account.
+    SECRET_TMP=$(mktemp "$CONFIG_DIR/.session.XXXXXX")
+    printf '%s\n' "$SECRET" > "$SECRET_TMP"
+    chmod 600 "$SECRET_TMP"
+    give_to_user "$SECRET_TMP"
+    mv -f "$SECRET_TMP" "$SESSION_SECRET_FILE"
     echo "Created $SESSION_SECRET_FILE (mode 600)"
   else
     echo "Keeping existing $SESSION_SECRET_FILE"
   fi
 fi
 
-# --user: linger starts the account's systemd manager at boot, so the node runs without a login.
+# An account: linger starts its systemd manager at boot, so the service runs without a login.
 if [ -n "$RUN_USER" ]; then
   if [ "$HAVE_SYSTEMCTL" -eq 1 ]; then
     loginctl enable-linger "$RUN_USER"
@@ -507,9 +606,11 @@ if [ -n "$RUN_USER" ]; then
   install -m 700 "$SRC" "$ROOT_BIN"
 fi
 
-# sshd drop-in: a hub serves managed targets of `local` too, so both roles get it. A failure only warns.
+# sshd drop-in: a hub with sessions serves managed targets of `local` too, so both roles get it. A failure only warns.
 if [ "$(uname -s)" = "Linux" ]; then
-  if [ "$NO_SSHD" -eq 1 ]; then
+  if [ "$HUB_ONLY" -eq 1 ]; then
+    echo "Skipped the sshd drop-in: a hub without sessions has no managed target"
+  elif [ "$NO_SSHD" -eq 1 ]; then
     echo "Skipped the sshd drop-in (--no-sshd)"
   elif [ -n "${SKIP_SYSTEMCTL:-}" ]; then
     echo "Would install the sshd drop-in: $DEST sshd-dropin install"
@@ -574,11 +675,18 @@ run_authentik_setup() {
   [ "$SUDO" -eq 0 ] || args+=(--sudo)
   args+=(--apply --write-hub-config "$CONFIG_DIR")
   command -v timeout >/dev/null 2>&1 || { echo "error: the authentik setup needs the timeout command, which was not found. $AK_STOP_STATE" >&2; exit 1; }
+  # Root writes into a folder of the account here, so a link in it could lead the write to any file.
+  if [ -n "$RUN_USER" ] && [ -n "$(find "$CONFIG_DIR" -type l -print -quit)" ]; then
+    echo "error: $CONFIG_DIR has a symbolic link. Replace it with a file first. $AK_STOP_STATE" >&2
+    exit 1
+  fi
   out_file=$(mktemp)
   trace_off
   AUTHENTIK_URL="$AK_URL" AUTHENTIK_TOKEN="$AK_TOKEN" \
-    timeout -k 5 "${AUTHENTIK_SETUP_TIMEOUT:-180}" "$DEST" "${args[@]}" > "$out_file" || code=$?
+    timeout -k 5 "${AUTHENTIK_SETUP_TIMEOUT:-180}" "$ROOT_BIN" "${args[@]}" > "$out_file" || code=$?
   trace_restore
+  # The setup wrote the config and the secrets as root. The hub reads them as its account.
+  [ -z "$RUN_USER" ] || find "$CONFIG_DIR" -maxdepth 1 -type f -exec chown -h "$USER_UID:$USER_GID" {} +
   cat "$out_file"
   if [ "$code" -ne 0 ]; then
     rm -f "$out_file"
@@ -613,6 +721,9 @@ if [ "$SUDO" -eq 1 ]; then
     else run_elevate "$SUDO_ISSUER" "$SUDO_CLIENT_ID" --key-file "$SUDO_KEY_FILE"; fi
   elif [ "${#SUDO_USERS[@]}" -gt 0 ]; then
     run_elevate "$SUDO_ISSUER" "$SUDO_CLIENT_ID" --key-fingerprint "$SUDO_FP"
+  elif [ "$HUB_ONLY" -eq 1 ]; then
+    echo "note: the hub runs no sessions. Set up sudo on each node, also on the one of this machine, with the values above:"
+    echo "      --sudo $(quote_args --sudo-issuer "$SUDO_ISSUER" --sudo-client-id "$SUDO_CLIENT_ID" --sudo-key-fingerprint "$SUDO_FP") --sudo-user <name> --sudo-approver <name>"
   else
     echo "note: no --sudo-user was given, so no session user on this host may use sudo yet."
     echo "      To set it up later, run: sudo $(quote_args "$DEST" elevate install --issuer "$SUDO_ISSUER" --client-id "$SUDO_CLIENT_ID") --user <name> --approver <name> --key-fingerprint $(quote_args "$SUDO_FP")"
@@ -637,7 +748,14 @@ if [ "$NODE" -eq 1 ]; then
     MISSING+=("a node_auth method in $CONF ([[node_auth.hub_key]] with the hub public key from 'claude-rc node config', or [[node_auth.secret]] with the sha256 from 'claude-rc-launcher gen-secret')")
   fi
 elif [ "$IS_TRUSTED" -eq 0 ] && [ ! -s "$CONFIG_DIR/oidc-client.secret" ]; then
-  MISSING+=("$CONFIG_DIR/oidc-client.secret (mode 600)")
+  MISSING+=("$CONFIG_DIR/oidc-client.secret (mode 600${RUN_USER:+, owned by $RUN_USER})")
+fi
+# A root hub on this machine holds the port, and two hubs must not act on the same nodes. Moving its data is a step of
+# the owner.
+OLD_HUB_CONF=/etc/claude-rc-launcher/config.toml
+if [ "$HUB_ONLY" -eq 1 ] && [ "$HAVE_SYSTEMCTL" -eq 1 ] && systemctl is-active --quiet "$NAME" 2>/dev/null &&
+  ! grep -qE '^[[:space:]]*mode[[:space:]]*=[[:space:]]*"node"' "$OLD_HUB_CONF" 2>/dev/null; then
+  MISSING+=("the hub that runs as the system service $NAME on this machine: stop it first (systemctl disable --now $NAME). Its data is not moved")
 fi
 
 if [ "$NODE" -eq 1 ]; then
@@ -659,9 +777,11 @@ if [ "$IS_TRUSTED" -eq 1 ]; then
   echo "No login: every request that comes straight from user_auth.trusted_peers acts as admin."
   echo "  * open $(grep -E '^public_url[[:space:]]*=' "$CONF" | tail -n1 | sed 's/^[^=]*=[[:space:]]*//; s/"//g') in the browser (the hub refuses any other address)"
   echo "  * requests through a proxy or a tunnel are refused. Read docs/authentication.md#trusted-network"
+  [ "$HUB_ONLY" -eq 0 ] || echo "  * this includes the sessions of a node on this machine: with no login, the account of the hub does not keep them out"
 fi
 
 FLAGS="--service"; [ "$NODE" -eq 0 ] || FLAGS="--service --node"
+[ "$HUB_ONLY" -eq 0 ] || FLAGS="--service --hub-only"
 [ -z "$RUN_USER" ] || FLAGS="$FLAGS --user $RUN_USER"
 if [ "${#MISSING[@]}" -gt 0 ]; then
   echo

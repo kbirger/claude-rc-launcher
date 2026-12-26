@@ -1,0 +1,18 @@
+[Unit]
+Description=Claude RC Launcher hub (own account, no sessions)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# A unit of the hub account's own systemd manager (~/.config/systemd/user). The hub runs no sessions
+# (local_node = "none"), so no session can read its keys, and it updates and restarts itself without root.
+# `loginctl enable-linger <user>` starts the manager at boot. See docs/install.md#hub-in-its-own-account.
+ExecStart=%h/.local/bin/claude-rc-launcher --config %h/.config/claude-rc-launcher/config.toml
+Restart=always
+RestartSec=5
+# The hub never needs more rights than its account has.
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
