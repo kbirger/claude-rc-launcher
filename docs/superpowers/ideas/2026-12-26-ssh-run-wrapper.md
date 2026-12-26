@@ -1,10 +1,10 @@
 # One SSH agent for one command: ideas
 
-Date: 2026-12-26. Status: idea, not decided. The wrapper gave way to a simpler form,
-[the agent in the ssh config](#no-wrapper-the-agent-in-the-ssh-config). The doc is an alternative to the standing agent in the spec
-[2026-12-25-ssh-standing-agent-design.md](../specs/2026-12-25-ssh-standing-agent-design.md)
-([issue 220](https://github.com/kbirger/claude-rc-launcher/issues/220)). The owner proposed the wrapper while reviewing
-that spec.
+Date: 2026-12-26. Status: decided. The owner chose the last form in this doc,
+[the agent in the ssh config](#no-wrapper-the-agent-in-the-ssh-config). The spec
+[2026-12-25-ssh-standing-agent-design.md](../specs/2026-12-25-ssh-standing-agent-design.md) describes it
+([issue 220](https://github.com/kbirger/claude-rc-launcher/issues/220)). This doc keeps the options and the findings.
+"The spec" in the text below means its first version, with one agent in `SSH_AUTH_SOCK`.
 
 ## The problem: who can use a grant
 
@@ -198,7 +198,7 @@ Tested on 2026-12-26 with OpenSSH 9.6p1, a local `sshd` and two stand-in agents 
 - `ssh` to another host used the agent in `SSH_AUTH_SOCK`, inside and outside a session.
 - Without the variable, the block did not apply, and the user's own entry with the same name did.
 
-Not tested: a login that succeeds, `rsync`, Ansible and Windows, where the `exec` test needs another command.
+A later test with full logins is in the spec. Not tested: Ansible and Windows, where the `exec` test needs another command.
 
 What this changes in the spec: no change of `SSH_AUTH_SOCK`, and no pass-through to an upstream agent. The `Include`
 line in `~/.ssh/config` stays.
@@ -207,13 +207,3 @@ line in `~/.ssh/config` stays.
 text, and `IdentityAgent ${CLAUDE_RC_SSH_AGENT}` with braces when the variable has no value, also for other hosts. The
 form `$NAME` without braces works. The node must check a new file with `ssh -G`, with and without the variable, before
 it replaces the old one.
-
-## Suggested direction
-
-1. A standing agent for each instance, reached through the included config. No wrapper.
-2. A grant that ends when it is idle, with a fixed limit. For sensitive targets, a grant for one login.
-
-## Open questions
-
-1. May the launcher add the `Include` line to `~/.ssh/config`?
-2. Are 5 idle minutes and a limit of 60 minutes right?
