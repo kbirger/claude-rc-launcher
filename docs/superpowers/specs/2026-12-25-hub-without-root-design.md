@@ -1,174 +1,177 @@
-# Hub and node without root: a service account and a root helper behind sudoers
+# Hub without root: the hub in its own account, the hub machine's sessions in a single-user node
 
-Status: draft for the owner's review, revised 2026-12-26. This is step 3 of
+Status: draft for the owner's review, rewritten 2026-12-26. This is step 3 of
 [issue 229](https://github.com/kbirger/claude-rc-launcher/issues/229) (run the hub and nodes without root). Step 1,
 the run-as policy, was merged in PR 230. Step 2, single-user nodes, was merged in PR 231. Both shipped in v0.46.0.
 
-### What changed in this revision
+### Decisions so far
 
-The first draft (2026-12-25) kept a root node on the hub machine and moved the hub into its own account. On
-2026-12-26 the owner set the direction: neither the node nor the hub runs as root, and what needs root goes through
-sudoers. This revision follows that:
+- **Nothing runs as root** (owner, 2026-12-26). What needs root goes through sudoers.
+- **Accounts** (owner, 2026-12-26, "Yes your proposal for accounts is reasonable"): each node shares one ordinary
+  account with its sessions, as kirhub does since PR 231. The hub gets an account of its own, and no session runs
+  as that account, because the hub key commands every node.
+- **The hub machine's node gets a real host id** (owner, 2026-12-26: "real node").
+- **One build for both** (owner, 2026-12-26: "single binary"). On the hub machine there are two copies of it, see
+  section 4.
+- **A move command is for migration** (owner asked, 2026-12-26). This spec keeps one, `hub split`.
 
-- **No split.** The hub and its local node stay one process. The process runs as a service account, so the network
-  process is unprivileged without a second process. The first draft's choices about the host id `local` and a
-  `hub split` command are gone.
-- **The root steps of a multi-user node move into the root helper** (`claude-rc-elevate`), behind one sudoers line.
-  The helper checks each step against a root-owned policy file.
-- **The launcher updates itself** with the user layout of step 2. The helper is updated by root.
-- **Maintenance grants** still run their ssh on the node through the route agreed with the issue 220 thread. With
-  one process this is a small change, and it keeps the hub from running ssh with grant keys.
+### Earlier drafts
+
+The first draft (2026-12-25) kept a root node on the hub machine. The second (2026-12-26) ran hub and node in one
+process as a service account, with a root helper for sessions as several accounts. Both are replaced by the
+decisions above. The root helper for a multi-account node stays a possible later step, not part of this one.
 
 ## Intent
 
-The launcher, as hub or as node, runs as one ordinary account and never as root. Root steps go through
-`sudo -n claude-rc-elevate <step>`, where a root-owned policy limits them. If the launcher is compromised, the
-attacker gets its account and what the policy allows, not root, unless the owner put `root` into the policy.
+The hub faces the network: OIDC, cookies, HTTP parsing, push and the browser streams. It holds the hub key, which
+every node obeys. Today it also runs its machine's sessions, as the embedded host `local`, and on aihub it runs as
+root.
 
-## Accounts
+After this step, the hub machine runs two processes, neither as root:
 
-Two layouts, chosen at install:
-
-| Layout | Launcher account | Sessions run as | Use |
+| Process | Account | Holds | Runs sessions |
 |---|---|---|---|
-| **Single-user** (step 2, shipped) | the person's account, for example `kir` | the same account | one person, one account |
-| **Service account** (this step) | a system account, `claude-rc` | the accounts in the policy, never `claude-rc` | a hub, or several accounts on one machine |
+| Hub | `claude-rc-hub`, a system account with a home | the hub key, the SSH vault, push keys, the OIDC secret, host pins, update records | no |
+| Node | an ordinary account, for example `kirill` | the node's TLS key | yes, as that account |
 
-In the single-user layout, a session can read the launcher's files and replace its binary, and the sudoers line of
-the launcher applies to the sessions too. That is acceptable there, because the line allows only `devices list` and
-`devices apply`, which check signatures themselves.
+A session on the hub machine can then reach only its own account and its own node. It cannot read the hub key. A hub
+compromise gives `claude-rc-hub`, which can send signed requests to the nodes within each node's ceiling, as today.
 
-In the service-account layout, the hub key, the vault, push keys and the launcher binary belong to `claude-rc`. No
-session runs as `claude-rc`, and the helper refuses to start one. A session as `alice` can therefore not read the hub
-key, which would give it every node.
+## Design
 
-## The policy file
+### 1. A hub with no local node
 
-`/etc/claude-rc-elevate/policy.json`, owned by root, mode 644. The launcher cannot change it.
+New hub key `local_node`:
 
-```json
-{
-  "service_user": "claude-rc",
-  "run_as": ["alice", "bob"],
-  "claude_bin": "/usr/local/bin/claude"
-}
+| Value | Meaning |
+|---|---|
+| `"embedded"` (default) | Today's behaviour. The hub builds the node `local` in its own process. |
+| `"none"` | The hub builds no local node: no instances, no session catalog, no SSH control sockets, no sudo signer router, no daemon refresh and no local announce. The host list has no `local` row, and the browser API has no `/local` mount. |
+
+With `"none"`, the places that read `LOCAL_HOST` (about 35 uses in 13 files) treat "there is no local host" as a
+normal case, as they already do for an offline node. The hub refuses `"none"` together with an `[instance]` table, so
+that a config that expects local sessions fails loudly.
+
+`USER_SCOPE_HUB_WARNING` (the warning about a hub that runs sessions as its own account) does not fire with `"none"`.
+
+### 2. The hub machine's node
+
+It is a single-user node, exactly as PR 231 built: a user unit of its account, with linger, the binary in
+`~/.local/bin`, the config in `~/.config/claude-rc-launcher`. The hub pairs with it like any node, over
+`https://127.0.0.1:<port>` with its certificate pinned and Hub-Proof, under a real host id such as `aihub`.
+
+The id `local` stays reserved and means only "the embedded node". A real id means the node takes the code path of
+every remote node, and its events pass the node-stream checks of `StreamEventRouter`.
+
+The cost is a one-time rename of the hub state keyed on `local`: `managed-hosts.json`, `pins/<id>.pem`,
+`ssh/targets.json`, `sudo/devices.json`, `updates.json` and `update-history.json`. The rename of `win` to
+`kirstation4` on 2026-12-19 touched these six files by hand. `hub split` does it (section 6).
+
+### 3. Maintenance grants run on the node
+
+Today the hub runs `ssh -F <config>` itself (`ssh/hub/maintenance.ts`, `SshService.runStep`), against the agent
+socket and the config that the embedded node wrote. A hub in another account cannot read those files, and should not
+run ssh with a grant key.
+
+New node route `POST /api/ssh/grants/:id/run` with `{ command }`. The node checks that the grant is active, is a
+maintenance grant and was made for this hub's request. It runs one provisioner command with the same `sshArgs`, the
+same clean environment and the same output limits as today, with the grant's own socket and never an instance's
+agent, and returns `{ code, stdout, stderr }`. The hub's `runStep` calls this route. The hub then needs no ssh
+program. This was agreed with the issue 220 thread on 2026-12-25, and its later drafts keep it.
+
+`MaintenancePlanner.requireLocalSource` names a configurable node instead of `local`: hub key
+`ssh.maintenance_node`, default `local` with the embedded node, and required with `"none"` when any target uses the
+provisioner.
+
+### 4. Updates: one build, two copies
+
+The hub must not run a binary that the node's account can change: a session could replace it and read the hub key.
+So the hub has its own copy, owned by `claude-rc-hub`, and the node has its own, owned by its account.
+
+- **The hub** runs in the step 2 layout too: a user unit of `claude-rc-hub` with linger, the binary in
+  `~claude-rc-hub/.local/bin`. Its update is the step 2 updater, unchanged: it downloads the release, checks
+  `SHA256SUMS`, swaps its own binary and restarts through its own user manager, with the watchdog.
+- **The node** updates as any single-user node, from the hub as today.
+- **The sudo helper** is a root binary, updated by root with `elevate update`, as in step 2.
+
+"Update the hub" in the web UI still means the hub's own update. To update the whole machine, update the hub and
+the node, as for any other node.
+
+A user unit has fewer sandbox options than a system unit. The hub's protection is its own account: no session runs
+as `claude-rc-hub`, and its home is mode 700. The unit still sets what works for a user unit (`NoNewPrivileges=yes`,
+`PrivateTmp=yes` where the user manager allows it). The hub needs no sudo, so `NoNewPrivileges=yes` is safe there.
+
+### 5. Install a new hub
+
+New installer flags: `deploy/install-binary.sh --service --hub-only --user claude-rc-hub`. It creates the system
+account with a home if it does not exist, installs the hub in the step 2 layout, writes `local_node = "none"`, and
+enables linger. Step 2's installer refuses a hub with `--user`; this lifts that refusal for `--hub-only` only.
+
+To run sessions on the same machine, install a single-user node as in step 2
+(`--service --node --user <account>`), then pair it with `claude-rc host add` and the URL
+`https://127.0.0.1:<port>`.
+
+### 6. Move an existing hub: `hub split`
+
+A root command, run once on the hub machine:
+
+```sh
+sudo claude-rc-launcher hub split --node-id aihub --node-user kirill [--dry-run]
 ```
 
-- `run_as` is the ceiling of accounts the helper starts sessions as. It is the root-owned twin of the node's
-  `allowed_run_as` (step 1). The node keeps its own key for its UI. The helper enforces this file only.
-- `root` is allowed only if the owner writes it in `run_as`. aihub, which runs root sessions today, would need it.
-  Then a launcher compromise still gives root, as today, but only by starting a session that the audit log records.
-- `elevate install --service-user claude-rc --run-as alice,bob` writes the file and the sudoers line.
+It stops the hub service, then:
 
-## Root steps through the helper
+1. creates `claude-rc-hub` and enables linger for it and for the node account;
+2. moves the hub parts of `/etc/claude-rc-launcher/config.toml` and the hub state from `/var/lib/claude-rc-launcher`
+   into the hub account's layout, sets `local_node = "none"`, and makes them mode 600, owned by `claude-rc-hub`;
+3. writes the node's config in the node account's layout from the same file: `mode = "node"`, the old `[instance]`
+   with `scope = "user"`, `tls.names = ["127.0.0.1"]` and the hub's public key under `[[node_auth.hub_key]]`;
+4. renames `local` to the node id in the six hub state files, and writes the node's pin once the node has made its
+   certificate;
+5. installs both user units and a private copy of the binary for each account, starts the node, then the hub;
+6. keeps a backup of every file it changed, and prints the commands that undo the move.
 
-One sudoers line for the service account:
+`--dry-run` prints each step and changes nothing. Active SSH grants end, as on any restart.
 
-```
-claude-rc ALL=(root) NOPASSWD: /usr/local/libexec/claude-rc-elevate node *
-```
+What the command does not do:
 
-New helper subcommands under `node`. Each one checks its arguments against the policy and never takes a path, a unit
-text or a command line from the launcher:
+- **Old session units.** The embedded node's units stay in `/etc/systemd/system`. As in step 2, they must stop
+  before the new node starts the same folders, because Claude serves a folder only once. The command lists them and
+  prints the commands that stop and remove them.
+- **Root sessions.** Sessions that ran as root now run as the node account. Anything that needs root goes through
+  `claude-rc sudo` with a phone approval.
 
-| Step | Today (root node) | Helper subcommand |
-|---|---|---|
-| Write, start, stop and remove a session unit | `LinuxInstances` writes `/etc/systemd/system/claude-rc-<id>.service` and runs `systemctl` | `node unit apply <id>` reads a JSON spec on stdin (folder, account, settings), checks the account against `run_as` and the folder against the account's home or the node's roots, and renders the unit from its own template. `node unit start|stop|remove <id>` only touches units with the `# managed-by: claude-rc-launcher` marker. |
-| The daemon unit of an account | `ensureDaemon` | `node daemon apply <account>` |
-| Commands as a session account: git, gh, clone, `claude daemon status`, skill deploy, trust and rule edits, reads of `~/.claude.json` and `~/.claude/projects` | `setpriv` as root | `node as <account> <op>` runs the launcher binary as the account (`setpriv`, clean environment) with a fixed list of ops. |
-| SSH control folders for a session account | `mkdir` and `chown` under `/run/claude-rc-ssh` | `RuntimeDirectory=claude-rc-ssh` in the launcher's unit, plus `node sshdir <id> <account>` for the per-instance folder's group or owner. |
-| Managed SSH keys for another account | writes `authorized_keys` | an op of `node as <account>` |
-| Sudo signer list and apply | already done in step 2 | `devices list`, `devices apply` |
-| sshd drop-in | root CLI step | unchanged, root CLI step |
+### 7. What changes for the code
 
-On `node as`: the launcher binary belongs to the service account, so the service account could replace it and run
-any code as `alice`. That gives no more than it already has, because it can start a session as `alice`, and a
-session runs any code. The ceiling is `run_as`. The helper never runs the binary as root through `node as`, even when
-`root` is in `run_as`: root sessions go only through `node unit`.
-
-**The per-instance SSH folder** (agreed with the issue 220 thread on 2026-12-26). A non-root launcher cannot chown
-a socket to the session account, so access comes from the group. `node sshdir <id> <account>` makes the folder owned
-by `claude-rc`, with the instance's group and mode `2750`. A socket that the launcher creates there inherits the
-group, and the launcher sets it to `660`. The session can enter the folder and connect, but cannot create, replace or
-delete anything in it. This works for the control socket and for the agent socket of either issue 220 design.
-
-**The instance's group.** Without a per-instance group, it is the account's primary group, and anyone else in that
-group gets access too. The issue 220 thread proposes a per-instance group: `Group=<number>` in the helper's unit
-template, with the account's normal group in `SupplementaryGroups=`, and `sshdir` using the same number. It keeps
-apart two instances under one account (the kernel then refuses connect and `/proc/<pid>/environ`, `root` and `mem`
-between them). The number comes from the helper's own reserved range, never from the caller, and stays outside the
-`/etc/subgid` ranges. This design leaves room for it and does not add it.
-
-## Updates
-
-- **The launcher** uses the user layout of step 2. The service account owns the binary, and the unit runs as a user
-  unit of `claude-rc` with linger, or as a system unit with `User=claude-rc`. See the open question below.
-- **The helper** is a root binary. The launcher never writes it. `sudo claude-rc-elevate update` or
-  `sudo <launcher> elevate update` updates it, as in step 2, and the update result says `skipped` with that command.
-
-## Maintenance grants
-
-As agreed with the issue 220 thread on 2026-12-25, a node route `POST /api/ssh/grants/:id/run` runs one provisioner
-command for an active maintenance grant, with the grant's own socket, a clean environment and the same limits as
-today. The hub's `SshService.runStep` calls it instead of starting `ssh` itself. With one process, the hub machine's
-node answers the route in process. Nothing else about SSH grants changes here.
-
-## The hub unit
-
-With the service-account layout, the launcher's unit can drop all capabilities:
-
-```ini
-[Service]
-User=claude-rc
-NoNewPrivileges=no            # sudo needs it; see below
-CapabilityBoundingSet=
-ProtectSystem=strict
-ReadWritePaths=/var/lib/claude-rc-launcher /run/claude-rc-ssh
-ProtectHome=read-only
-PrivateTmp=yes
-RuntimeDirectory=claude-rc-ssh
-```
-
-`NoNewPrivileges=yes` would break sudo, which is how the launcher reaches the helper, so it stays off. An empty
-`CapabilityBoundingSet=` would block the helper too, because sudo runs it inside the same bounding set. So the unit
-keeps the default bounding set, and the hardening comes from `ProtectSystem`, `ProtectHome` and the account.
-`ProtectHome=read-only` lets the launcher read nothing it cannot read as `claude-rc` anyway, and the helper writes
-homes as the account.
-
-## Move an existing root node or hub (aihub)
-
-By hand, as for step 2, documented in `docs/install.md`:
-
-1. Stop the service.
-2. Create `claude-rc`, chown `/var/lib/claude-rc-launcher` and `/etc/claude-rc-launcher` to it.
-3. `elevate install --service-user claude-rc --run-as <accounts>`, which writes the policy file and the sudoers line.
-4. Install the new unit and start it.
-5. The old session units keep their names. The helper adopts units with the marker, so no session needs a restart.
-
-Nothing keyed on `local` changes. Remote nodes need no change.
-
-## What changes for the code
-
-- `platform/linux/LinuxInstances.ts`, `UnitReplacement.ts`, `daemonunit.ts`, `asuser.ts`, `background.ts`,
-  `ownedir.ts`, `ManagedKeyInstaller.ts`: a `RootSteps` part with two implementations, "I am root" (today) and
-  "through the helper". `wiring.ts` picks one at start.
-- `elevate/` (Go): the `node` subcommands, the policy file, the unit template, tests with the Go vectors.
-- `ssh/`: the maintenance route.
-- `deploy/`: the service-account unit and installer flags.
-- Windows: no change. Its node already runs as a normal user, with the elevate service for root steps.
+- `dependency-injection/hub.ts`: build the local parts only for `"embedded"`.
+- `hosts/`, `sessions/ProcessTreeHub.ts`, `NodeInstanceLister.ts`, `SshTargetService.ts`, `updates/`: no local host
+  as a normal case.
+- `ssh/hub/SshService.ts`, `MaintenancePlanner.ts`, `ssh/node`: the maintenance route.
+- `config/`: `local_node`, `ssh.maintenance_node`.
+- `platform/linux`: the `hub split` command.
+- `deploy/install-binary.sh`: `--hub-only` with `--user`.
+- Windows: no change. A Windows machine is never a hub.
 
 ## Footers and compatibility
 
-Opt-in. A root node keeps working as today. No `BREAKING CHANGE`. Making the service account the only layout later
-is breaking, with `MANUAL-UPDATE` steps.
+Opt-in: `local_node` defaults to `"embedded"`, so no `BREAKING CHANGE` and no `MANUAL-UPDATE` footer. Remote nodes
+need no update for the hub to use `"none"`, except that a node used as `ssh.maintenance_node` needs this release for
+the maintenance route. A later release can make `"none"` the default and remove the embedded mode. That one is
+breaking, with `MANUAL-UPDATE-HUB:` steps that run `hub split`.
+
+## Hand test
+
+On aihub, after a backup: `hub split --dry-run`, then `hub split`. Then check:
+
+- login;
+- sessions on the aihub node and on the other nodes;
+- an SSH request, and a maintenance grant;
+- a sudo approval;
+- a hub update and its rollback, and a node update;
+- a reboot, which starts both through linger.
 
 ## Open questions for the owner
 
-1. **Root sessions on aihub:** allow `root` in `run_as` there (a compromise can still reach root, but only through a
-   recorded session start), or move aihub's sessions to ordinary accounts?
-2. **Launcher unit:** a system unit with `User=claude-rc` (recommended: systemd hardening options work, no linger), or
-   a user unit of `claude-rc` (as step 2, so the step 2 updater works unchanged)? The system unit needs the updater
-   to restart it through the helper (`node restart-self`).
-3. **Helper template for units:** the helper renders session units itself (recommended: the launcher cannot inject
-   an `ExecStart`), or checks a unit text that the launcher sends?
-4. **Single-user nodes:** keep them as the simple layout (recommended), or move every node to a service account?
+1. **The node account on aihub:** which account should aihub's sessions run as? Today they run as root.
+2. **Which rights does that account keep?** Docker or lxd group membership, or passwordless sudo for commands that
+   lead to root, would undo the gain, as found on kirhub on 2026-12-24.
