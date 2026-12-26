@@ -45,6 +45,13 @@ test("the card shows name, role, and component pills", () => {
   expect(item.querySelector('[role="img"][aria-label="Status: ok"]')).not.toBeNull();
 });
 
+test("a hub without sessions has no client pill and no link to instances", () => {
+  const item = show({ hosts: [host({ id: "local", name: "hub", clientVersion: undefined, hubOnly: true })] });
+  const pills = [...item.querySelectorAll('[data-slot="badge"]')].map((badge) => badge.textContent!.trim());
+  expect(pills).toEqual(["hub", "service 1.0.0"]);
+  expect(byText("Show instances")).toBeUndefined();
+});
+
 test("the node heading truncates and has the name as its title", () => {
   const item = show({});
   expect(item.querySelector("h3")!.className).toContain("truncate");

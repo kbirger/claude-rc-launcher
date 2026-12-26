@@ -28,6 +28,7 @@ import { PendingSigns } from "../../../src/ssh/node/PendingSigns";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { HOST_KEY_RE } from "../../../src/ssh/TargetStore";
+import { noMaintenanceSsh } from "../../fakemachine";
 import { newNodeBus, onNodeEvent } from "../../nodebus";
 import { testNodeApp } from "../../wiring";
 
@@ -479,6 +480,19 @@ describe("ssh node routes", () => {
     expect((await call("POST", "/grants/none/probe", {})).status).toBe(404);
   });
 
+  test("POST /grants/:id/run gives the run of a maintenance grant, and refuses the grant of an instance", async () => {
+    await createGrant();
+    await createGrant({ grantId: "g2", instanceId: "maintenance" });
+    const response = await call("POST", "/grants/g2/run", { command: "uninstall" });
+    expect(response.status).toBe(200);
+    // The test node runs no ssh.
+    expect(await response.json()).toEqual(await noMaintenanceSsh("", "", "", 0));
+    expect((await call("POST", "/grants/g1/run", { command: "uninstall" })).status).toBe(409);
+    expect((await call("POST", "/grants/none/run", { command: "uninstall" })).status).toBe(404);
+    expect((await call("POST", "/grants/g2/run", { command: "id" })).status).toBe(400);
+    expect((await call("POST", "/grants/g2/run", { command: ["uninstall"] })).status).toBe(400);
+  });
+
   test("scan returns the fingerprint of each key line", async () => {
     const response = await call("POST", "/scan", { address: "10.0.0.5", port: 22 });
     const [, key] = HOST_KEY.split(" ");
@@ -617,7 +631,7 @@ describe("ssh node routes: validation", () => {
 
 describe("sshNodeApi alone", () => {
   test("the router is usable without testNodeApp", async () => {
-    const router = sshGrantRouter({ dir, ...parts(), grantPlatform: linuxPlatform({}), createAgent });
+    const router = sshGrantRouter({ dir, ...parts(), grantPlatform: linuxPlatform({}), createAgent }, noMaintenanceSsh);
     const response = await router.request("/status");
     expect(response.status).toBe(200);
   });

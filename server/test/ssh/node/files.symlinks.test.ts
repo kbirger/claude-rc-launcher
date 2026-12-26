@@ -14,6 +14,7 @@ import { GrantAgent } from "../../../src/ssh/node/GrantAgent";
 import { GrantTable } from "../../../src/ssh/node/GrantTable";
 import { PendingSigns } from "../../../src/ssh/node/PendingSigns";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
+import { noMaintenanceSsh } from "../../fakemachine";
 import { newNodeBus } from "../../nodebus";
 import { rejection } from "../../support";
 
@@ -71,16 +72,19 @@ afterEach(async () => {
 describe("POST /grants never follows a link in the instance folder", () => {
   function router() {
     const events = newNodeBus();
-    return sshGrantRouter({
-      dir,
-      broker: new SshBroker({ events }),
-      grants: new GrantTable(),
-      signs: new PendingSigns(events),
-      chown,
-      grantPlatform: new LinuxGrantPlatform({ dir, chown, resolveUser: () => OWNER }),
-      createAgent: (options) => new GrantAgent(options),
-      probe: () => Promise.resolve({ code: 0, stderr: "" }),
-    });
+    return sshGrantRouter(
+      {
+        dir,
+        broker: new SshBroker({ events }),
+        grants: new GrantTable(),
+        signs: new PendingSigns(events),
+        chown,
+        grantPlatform: new LinuxGrantPlatform({ dir, chown, resolveUser: () => OWNER }),
+        createAgent: (options) => new GrantAgent(options),
+        probe: () => Promise.resolve({ code: 0, stderr: "" }),
+      },
+      noMaintenanceSsh,
+    );
   }
 
   const post = (app: ReturnType<typeof router>, body: Record<string, unknown>) =>

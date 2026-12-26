@@ -2,7 +2,7 @@
 // and makes no grant.
 import { describe, expect, test } from "bun:test";
 import { HttpError } from "../../../src/shared/HttpError";
-import { MaintenancePlanner, NO_SSH_PROGRAM } from "../../../src/ssh/hub/MaintenancePlanner";
+import { MaintenancePlanner, NO_MAINTENANCE_NODE, NO_SSH_PROGRAM } from "../../../src/ssh/hub/MaintenancePlanner";
 import type { MaintenancePlannerDeps } from "../../../src/ssh/hub/MaintenancePlanner";
 import { SshKeys } from "../../../src/ssh/hub/SshKeys";
 import { SshKeyStore } from "../../../src/ssh/hub/SshKeyStore";
@@ -23,8 +23,18 @@ interface SetupOptions {
   managed?: boolean;
   provisioner?: boolean;
   hostKey?: boolean;
-  checks?: Partial<Pick<MaintenancePlannerDeps, "localReady" | "hasSsh">>;
+  checks?: Partial<RunnerChecks>;
 }
+
+type RunnerChecks = Omit<MaintenancePlannerDeps, "keys" | "targets">;
+
+/** A hub that runs the maintenance itself, as the host `local`. Its other nodes are node1 and node2. */
+const hubRunsIt: RunnerChecks = {
+  maintenanceNode: "local",
+  isNode: (hostId) => ["node1", "node2"].includes(hostId),
+  localReady: () => true,
+  hasSsh: () => true,
+};
 
 /** A ready target `nas` for node1, with a provisioner installed from the source of `local`, and its planner. */
 async function setup(options: SetupOptions = {}) {
@@ -54,8 +64,7 @@ async function setup(options: SetupOptions = {}) {
   const planner = new MaintenancePlanner({
     keys,
     targets,
-    localReady: () => true,
-    hasSsh: () => true,
+    ...hubRunsIt,
     ...options.checks,
   });
   const target = (): Target => defined(targets.get("nas"));
@@ -109,6 +118,37 @@ describe("MaintenancePlanner refusals", () => {
     });
   });
 
+  test("a hub that runs no sessions and names no maintenance node", async () => {
+    const { planner, target } = await setup({ checks: { maintenanceNode: undefined } });
+    expect(refusalOf(() => planner.plan(target(), "install", undefined))).toEqual({
+      status: 409,
+      message: NO_MAINTENANCE_NODE,
+    });
+  });
+
+  test("a maintenance node that the hub does not know", async () => {
+    const { planner, target } = await setup({ checks: { maintenanceNode: "gone" } });
+    expect(refusalOf(() => planner.plan(target(), "install", undefined))).toEqual({
+      status: 409,
+      message: "the maintenance node gone is not a node of the hub",
+    });
+  });
+
+  test("a maintenance node whose source is not the one of the provisioner", async () => {
+    const { planner, target } = await setup({ checks: { maintenanceNode: "node2" } });
+    const refusal = refusalOf(() => planner.plan(target(), "install", undefined));
+    expect(refusal?.status).toBe(409);
+    expect(refusal?.message).toStartWith("the source address of node2 changed since the provisioner was installed");
+  });
+
+  test("a maintenance node needs no `ssh` program and no grant routes on the hub", async () => {
+    const { planner, targets, target } = await setup({
+      checks: { maintenanceNode: "node2", localReady: () => false, hasSsh: () => false },
+    });
+    await targets.setNodeAccess("node2", { enabled: true, sourceAddress: LOCAL_SOURCE });
+    expect(planner.plan(target(), "install", undefined).action).toBe("install");
+  });
+
   test("`local` without SSH access", async () => {
     const { planner, targets, target } = await setup();
     await targets.setNodeAccess("local", { enabled: false, sourceAddress: LOCAL_SOURCE });
@@ -135,7 +175,7 @@ describe("MaintenancePlanner refusals", () => {
     await legacy.create("nas", unlock, "provisioner");
     await legacy.beginRecovery({ code: recovery.code, method: "passphrase" });
     const keys = new SshKeys(legacy, new SshVaultStore(), () => Promise.resolve());
-    const planner = new MaintenancePlanner({ keys, targets, localReady: () => true, hasSsh: () => true });
+    const planner = new MaintenancePlanner({ keys, targets, ...hubRunsIt });
     expect(refusalOf(() => planner.plan(target(), "install", undefined))).toEqual({
       status: 409,
       message: "this target needs its key to be recovered",

@@ -8,16 +8,24 @@ import { ApiError } from "../../shared/http";
 const REFUSAL_TEXTS = [
   "this target has no provisioner",
   "the hub has no ssh program: install the OpenSSH client on the hub machine",
-  "turn on SSH access for the node local with a source address",
+  "no node runs SSH maintenance: set maintenance_node in the [ssh] section of the hub configuration",
   "this target needs its key to be recovered",
   "the host key of the target is not pinned",
 ];
-// This text ends with a command that names the target, so it is matched by its start.
-const STALE_SOURCE = "the source address of local changed since the provisioner was installed";
+// These texts name the node that runs the maintenance. The last one ends with a command that names the target.
+const REFUSAL_PATTERNS = [
+  /^the maintenance node \S+ is not a node of the hub$/,
+  /^turn on SSH access for the node \S+ with a source address$/,
+  /^the source address of \S+ changed since the provisioner was installed/,
+];
 
 /** True when the hub refused to make the maintenance request, so the cleanup cannot run until the owner repairs it. */
 export function isMaintenanceRefusal(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
   if (error.status === 501) return true;
-  return error.status === 409 && (REFUSAL_TEXTS.includes(error.message) || error.message.startsWith(STALE_SOURCE));
+  const { message } = error;
+  return (
+    error.status === 409 &&
+    (REFUSAL_TEXTS.includes(message) || REFUSAL_PATTERNS.some((pattern) => pattern.test(message)))
+  );
 }

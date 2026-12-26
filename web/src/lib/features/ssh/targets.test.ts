@@ -64,17 +64,19 @@ describe("target rules", () => {
 let calls: { method: string; url: string }[];
 let replies: Record<string, { status: number; body: unknown }>;
 let local: unknown;
+let maintenanceNode: string | undefined;
 beforeEach(() => {
   calls = [];
   replies = {};
   local = { host: "local", enabled: true, sourceAddress: "10.0.0.9" };
+  maintenanceNode = undefined;
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const path = String(url);
     calls.push({ method, url: path });
     const reply = replies[`${method} ${path}`];
     if (reply) return new Response(JSON.stringify(reply.body), { status: reply.status });
-    const body = path === "/api/ssh/status" ? { setUp: true, nodes: local ? [local] : [] } : [];
+    const body = path === "/api/ssh/status" ? { setUp: true, nodes: local ? [local] : [], maintenanceNode } : [];
     return new Response(JSON.stringify(body), { status: 200 });
   });
 });
@@ -94,7 +96,18 @@ describe("target list model", () => {
     expect(list.model.staleSource(PROV)).toBe(false);
     expect(list.model.staleSource({ ...PROV, provisionerSource: "10.0.0.1" })).toBe(true);
     expect(list.model.staleSource(target())).toBe(false);
-    expect(list.model.localOff).toBe(false);
+    expect(list.model.runnerOff).toBe(false);
+    list.dispose();
+  });
+
+  test("the source of the maintenance node counts, when the hub names one", async () => {
+    local = { host: "pi", enabled: false, sourceAddress: "10.0.0.9" };
+    maintenanceNode = "pi";
+    const list = mount();
+    await vi.waitFor(() => expect(list.model.nodes).toHaveLength(1));
+    expect(list.model.runnerId).toBe("pi");
+    expect(list.model.runnerOff).toBe(true);
+    expect(list.model.staleSource(PROV)).toBe(true);
     list.dispose();
   });
 

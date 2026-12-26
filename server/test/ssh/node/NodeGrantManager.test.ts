@@ -14,6 +14,7 @@ import type { GrantBroker, GrantRequest } from "../../../src/ssh/node/NodeGrantM
 import { GrantEndedError, PendingSigns } from "../../../src/ssh/node/PendingSigns";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
 import type { AccessResult } from "../../../src/ssh/node/SshBroker";
+import type { SshRunner } from "../../../src/ssh/sshrunner";
 import { newNodeBus, onNodeEvent } from "../../nodebus";
 
 const BLOB = new Uint8Array(51).fill(1);
@@ -121,6 +122,7 @@ let seen: NodeEvent[];
 let agents: FakeAgent[];
 let failStart: boolean;
 let probed: { config: string; targetId: string }[];
+let ran: Parameters<SshRunner>[];
 
 function manager(signTimeoutMs = 1000, grantBroker: GrantBroker = broker): NodeGrantManager {
   return new NodeGrantManager({
@@ -132,6 +134,10 @@ function manager(signTimeoutMs = 1000, grantBroker: GrantBroker = broker): NodeG
     probe: (config, targetId) => {
       probed.push({ config, targetId });
       return Promise.resolve({ code: 0, stderr: "" });
+    },
+    runSsh: (...call) => {
+      ran.push(call);
+      return Promise.resolve({ code: 0, stdout: "ok uninstall\n", stderr: "" });
     },
     signTimeoutMs,
     createAgent: (options) => {
@@ -180,6 +186,7 @@ beforeEach(async () => {
   agents = [];
   failStart = false;
   probed = [];
+  ran = [];
 });
 
 afterEach(async () => {
@@ -315,6 +322,10 @@ describe("NodeGrantManager and the grants of the instances", () => {
     const login = real.connect(PAIR).then(found);
 
     expect(await grants.open(request({ requestId: requestId(), trigger: "connect" }))).toEqual({});
+    expect(await status(grants.run("g1", "uninstall"))).toEqual({
+      status: 409,
+      message: "the grant is not a maintenance grant",
+    });
     expect(await login).toBe("g1");
     expect([platform.prepared, agents, await readdir(dir)]).toEqual([[], [], []]);
     expect(await status(grants.probe("g1"))).toEqual({ status: 409, message: "the grant has no config file" });
@@ -441,6 +452,33 @@ describe("NodeGrantManager signs", () => {
     expect(agents.every((agent) => agent.stopped)).toBe(true);
     expect(await readdir(join(dir, "inst1"))).toEqual([]);
     expect(await readdir(join(dir, "inst2"))).toEqual([]);
+  });
+});
+
+describe("NodeGrantManager.run", () => {
+  test("runs a command of the script with the config file of the maintenance grant", async () => {
+    const grants = manager();
+    await grants.open(request({ instanceId: "maintenance" }));
+
+    expect(await grants.run("g1", "uninstall")).toEqual({ code: 0, stdout: "ok uninstall\n", stderr: "" });
+    expect(ran).toEqual([[join(dir, "maintenance", "g1.config"), "web1", "uninstall", 15_000]]);
+  });
+
+  test("refuses the grant of an instance, an unknown grant and a command that the script does not have", async () => {
+    const grants = manager();
+    await grants.open(request());
+    await grants.open(request({ grantId: "g2", instanceId: "maintenance" }));
+
+    expect(await status(grants.run("g1", "uninstall"))).toEqual({
+      status: 409,
+      message: "the grant is not a maintenance grant",
+    });
+    expect(await status(grants.run("g3", "uninstall"))).toEqual({ status: 404, message: "no such grant" });
+    expect(await status(grants.run("g2", "uninstall; id"))).toEqual({
+      status: 400,
+      message: "the command is not valid",
+    });
+    expect(ran).toEqual([]);
   });
 });
 

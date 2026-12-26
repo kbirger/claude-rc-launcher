@@ -5,7 +5,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import * as RadioGroup from "#lib/components/ui/radio-group/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
-  import type { HostInfo } from "../hosts";
+  import { sessionHosts, type HostInfo } from "../hosts";
   import type { NewTarget, NodeStatus, SystemType } from "./api";
   import { hostLabel } from "./hostlabel";
   import NodePicker from "./NodePicker.svelte";
@@ -133,7 +133,7 @@
         </Select.Trigger>
         <Select.Content>
           <Select.Item value="" label="Choose a host">Choose a host</Select.Item>
-          {#each hosts ?? [] as host (host.id)}
+          {#each sessionHosts(hosts ?? []) as host (host.id)}
             <Select.Item value={host.id} label={hostLabel(host.id, hosts)}>{hostLabel(host.id, hosts)}</Select.Item>
           {/each}
         </Select.Content>

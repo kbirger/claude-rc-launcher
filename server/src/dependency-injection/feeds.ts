@@ -44,7 +44,8 @@ function indexFor(
 }
 
 export interface HubFeedDeps extends IndexDeps {
-  localName: string;
+  /** Undefined on a hub that runs no sessions. */
+  localName: string | undefined;
   registry: HostList;
   presence: { list(): Presence[] };
   /** Gives the changes of the registry and of the presence, and gets the changes of the store. */
