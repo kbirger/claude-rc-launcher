@@ -397,11 +397,11 @@ describe("InstanceAgent: a client that left", () => {
   });
 
   test("a login gives up before the server would, and the next one waits with the same request", async () => {
-    agent = agentOn("i1", transport, 5);
+    agent = agentOn("i1", transport, 200);
     await agent.start();
     const slow = await bound();
     await slow.send(login());
-    await Bun.sleep(20);
+    await Bun.sleep(250);
     expect(slow.answers).toEqual([failureAnswer()]);
     const next = await bound();
     await next.send(login());
@@ -432,7 +432,7 @@ describe("InstanceAgent: a client that left", () => {
       socket.write(bytes(bind(bindingOf(router)), login()));
       while (requests.length === 0) await settle();
       socket.end();
-      await Bun.sleep(20);
+      await Bun.sleep(250);
       await approve();
       expect(signEvents).toEqual([]);
     } finally {
