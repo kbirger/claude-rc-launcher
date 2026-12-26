@@ -13,7 +13,8 @@ the run-as policy, was merged in PR 230. Step 2, single-user nodes, was merged i
 - **The hub machine's node gets a real host id** (owner, 2026-12-26: "real node").
 - **One build for both** (owner, 2026-12-26: "single binary"). On the hub machine there are two copies of it, see
   section 4.
-- **Setup takes an existing account or makes a new one** (owner, 2026-12-26). aihub gets a new one.
+- **Setup takes an existing account or makes a new one** (owner, 2026-12-26). On aihub, the hub gets
+  a new account, and `kir` exists already.
 - **A move command is for migration** (owner asked, 2026-12-26). This spec keeps one, `hub split`.
 
 ### Earlier drafts
@@ -140,7 +141,7 @@ installer refuses a hub with `--user`. That refusal stays for a hub that runs se
 A root command, run once on the hub machine:
 
 ```sh
-sudo claude-rc-launcher hub split --node-id aihub --create-node-user <name> [--dry-run]
+sudo claude-rc-launcher hub split --node-id aihub --node-user kir [--dry-run]
 ```
 
 | Flag | Meaning |
@@ -148,7 +149,8 @@ sudo claude-rc-launcher hub split --node-id aihub --create-node-user <name> [--d
 | `--node-user <name>` or `--create-node-user <name>` | The account of the sessions, existing or new. One of them is required. |
 | `--hub-user <name>` or `--create-hub-user <name>` | The account of the hub. Default: a new `claude-rc-hub`. |
 
-The rules for accounts are those of section 5. aihub needs a new account for its sessions (owner, 2026-12-26).
+The rules for accounts are those of section 5. On aihub, this makes `claude-rc-hub` for the hub and uses the existing
+account `kir` for the sessions.
 
 It stops the hub service, then:
 
@@ -173,7 +175,7 @@ What the command does not do:
 - **Root sessions.** Sessions that ran as root now run as the node account. Anything that needs root goes through
   `claude-rc sudo` with a phone approval.
 
-- **Project folders.** A new account cannot read root's files, and `/root` is closed to it. On aihub, the session
+- **Project folders.** An ordinary account cannot read root's files, and `/root` is closed to it. On aihub, the session
   folders are under `/root` (`/root/claude/projects/...`, `/root/git/...`). The command lists every folder of an
   existing session that the node account cannot read and write, and prints the commands that move it into the
   account's home and change its owner. The owner runs them, because other programs can use the same folders.
@@ -204,7 +206,7 @@ breaking, with `MANUAL-UPDATE-HUB:` steps that run `hub split`.
 
 ## Hand test
 
-On aihub, after a backup: `hub split --dry-run`, then `hub split` with a new account. Then check:
+On aihub, after a backup: `hub split --dry-run`, then `hub split`. Then check:
 
 - login;
 - sessions on the aihub node and on the other nodes;
@@ -215,4 +217,6 @@ On aihub, after a backup: `hub split --dry-run`, then `hub split` with a new acc
 
 ## Open questions for the owner
 
-1. **The name of the new account on aihub.** The command takes any name, so this does not hold up the code.
+1. **Do aihub's sessions run as `kir`?** The account exists there. If `kir` can become root on aihub (a `docker`,
+   `lxd` or `sudo` group, or `NOPASSWD` lines), a session can still read the hub key, so those rights must go first,
+   or the sessions get a new account.
