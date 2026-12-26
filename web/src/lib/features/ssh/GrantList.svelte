@@ -7,7 +7,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { hostsQuery } from "../hosts";
   import ConfirmDialog, { type Ask } from "../../shared/ui/ConfirmDialog.svelte";
-  import type { Grant, GrantState } from "./api";
+  import { CONNECT_TEXT, type Grant, type GrantState } from "./api";
   import { hostLabel } from "./hostlabel";
   import { denyGrantMutation, revokeGrantMutation } from "./mutations";
   import { grantsQuery } from "./queries";
@@ -117,6 +117,7 @@
                 {hostLabel(grant.nodeId, hosts.data)} · {grant.instanceId} · {grant.minutes} minutes
               </span>
             {/if}
+            {#if grant.trigger === "connect"}<span>{CONNECT_TEXT}</span>{/if}
             {#if grant.reason}<span class="[overflow-wrap:anywhere]">{grant.reason}</span>{/if}
             {#if grant.state === "active" && grant.endsAt !== undefined}
               <span>Ends {new Date(grant.endsAt).toLocaleTimeString()}</span>

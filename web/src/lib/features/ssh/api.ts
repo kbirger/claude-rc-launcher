@@ -122,7 +122,11 @@ export type Grant = {
   endReason?: EndReason;
   /** Set for a maintenance grant: a change of the key line on the target, approved with the provisioner key. */
   maintenance?: Maintenance;
+  /** Set when an SSH connection asked for the grant. Such a grant has no reason. */
+  trigger?: "connect";
 };
+/** What the approval screens say about a grant with the trigger `connect`. */
+export const CONNECT_TEXT = "Started by an SSH connection.";
 
 const BASE = "/api/ssh";
 const targetUrl = (id: string) => `${BASE}/targets/${encodeURIComponent(id)}`;

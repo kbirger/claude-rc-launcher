@@ -72,6 +72,18 @@ test("GrantList shows pending before active and ended last", async () => {
   expect(rows()[1]!.textContent).not.toContain("test");
 });
 
+test("only a grant of a connection says that a connection started it", async () => {
+  grants = [
+    { ...base, id: "c1", state: "pending", requestedAt: 9, trigger: "connect" },
+    { ...base, id: "p1", state: "pending", requestedAt: 8, reason: "look at logs" },
+  ];
+  show();
+  await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  expect(rows()[0]!.textContent).toContain("Started by an SSH connection.");
+  expect(rows()[0]!.textContent).toContain("60 minutes");
+  expect(rows()[1]!.textContent).not.toContain("Started by an SSH connection.");
+});
+
 test("a pending grant has Approve and Deny, and Approve hands the grant to the page", async () => {
   show();
   await vi.waitFor(() => expect(rows().length).toBe(5));
