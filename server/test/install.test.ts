@@ -107,6 +107,15 @@ describe.skipIf(process.platform === "win32")("install-binary.sh --service --tru
     expect(outcome.out).toContain("is not written into an existing");
   });
 
+  test("the port of --public-url is the port of the hub", () => {
+    const { bin, env } = setup();
+    run(["--service", "--trusted-network", "--public-url", "http://localhost:18080", bin], env);
+    expect(configOf(env)).toMatch(/^port = 18080$/m);
+    const plain = setup();
+    run(["--service", "--trusted-network", "--public-url", "http://localhost", plain.bin], plain.env);
+    expect(configOf(plain.env)).toMatch(/^port = 8080$/m);
+  });
+
   test("the Tailscale address of the machine is the default public_url", () => {
     const { dir, bin, env } = setup();
     const tailscale = path.join(dir, "tailscale");
@@ -347,6 +356,23 @@ describe.skipIf(process.platform !== "linux")("install-binary.sh --hub-only and 
 
   const hubOnly = ["--service", "--hub-only"];
 
+  /** A `/proc` with this script in the PID namespace 1, and one process with the user number `uid` in `namespace`. */
+  function processes(dir: string, { uid, namespace }: { uid: number; namespace: number }): string {
+    const proc = path.join(dir, "proc");
+
+    for (const [folder, inside] of [
+      ["self", 1],
+      ["42", namespace],
+    ] as const) {
+      mkdirSync(path.join(proc, folder, "ns"), { recursive: true });
+      symlinkSync(`pid:[${inside}]`, path.join(proc, folder, "ns/pid"));
+    }
+
+    const ids = Array.from({ length: 4 }, () => uid).join("\t");
+    writeFileSync(path.join(proc, "42/status"), `Name:\tpostgres\nUid:\t${ids}\nGid:\t${ids}\n`);
+    return proc;
+  }
+
   test("makes claude-rc-hub, and puts a hub without sessions in its home", () => {
     const { bin, home, conf, env, useradd } = machine();
     const outcome = run([...hubOnly, bin], env);
@@ -355,7 +381,7 @@ describe.skipIf(process.platform !== "linux")("install-binary.sh --hub-only and 
     expect(args.join(" ")).toStartWith(
       "--create-home --user-group --groups  --system --home-dir /var/lib/claude-rc-hub",
     );
-    expect(args.join(" ")).toMatch(/--shell \S*nologin claude-rc-hub$/);
+    expect(args.join(" ")).toMatch(/--shell \S*nologin --uid \d+ claude-rc-hub$/);
     expect(mode(home)).toBe(0o700);
     expect(mode(conf)).toBe(0o600);
     expect(mode(path.join(path.dirname(conf), "session.secret"))).toBe(0o600);
@@ -367,6 +393,36 @@ describe.skipIf(process.platform !== "linux")("install-binary.sh --hub-only and 
     expect(outcome.out).toContain("Skipped the sshd drop-in: a hub without sessions");
     expect(outcome.out).toContain("--service --hub-only --user claude-rc-hub");
     expect(outcome.out).toContain("oidc-client.secret (mode 600, owned by claude-rc-hub)");
+  });
+
+  test("the hub gets a user number that no process has, also no process of a container", () => {
+    const { home, bin, env, useradd } = machine();
+    const proc = processes(path.dirname(home), { uid: 899, namespace: 2 });
+    expect(run([...hubOnly, bin], { ...env, PROC_DIR: proc }).code).toBe(0);
+    const args = useradd() ?? [];
+    expect(args[args.indexOf("--uid") + 1]).toBe("898");
+  });
+
+  test("a hub account that shares its user number with a container gets a warning", () => {
+    const uid = Number(passwdLine("").split(":")[2]);
+    const warning = `a process in a container has the user number of claude-rc-hub (${uid})`;
+
+    for (const [namespace, warned] of [
+      [2, true],
+      [1, false],
+    ] as const) {
+      const { home, bin, env } = machine({ exists: true });
+      const proc = processes(path.dirname(home), { uid, namespace });
+      const { code, out } = run([...hubOnly, bin], { ...env, PROC_DIR: proc });
+      expect(code).toBe(0);
+      expect(out.includes(warning)).toBe(warned);
+    }
+  });
+
+  test("the command to run again keeps --no-sshd and the binary", () => {
+    const { bin, env } = machine();
+    const { out } = run(["--service", "--node", "--no-sshd", "--create-user", "kirill", bin], env);
+    expect(out).toContain(`--service --node --user kirill --no-sshd ${bin}`);
   });
 
   test.each([[[] as string[]], [["--trusted-network"]]])("the config with %p parses as a hub-only hub", (flags) => {

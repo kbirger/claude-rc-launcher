@@ -28,7 +28,8 @@
 #               run in a node with another account. See docs/install.md#hub-in-its-own-account
 #   --create-user <name>  with --node or --hub-only: like --user, but the script makes the account first, and stops if
 #               it exists. The new account has a home with mode 700, no password and no other group. The account of a
-#               hub is a system account in /var/lib without a login shell
+#               hub is a system account in /var/lib without a login shell, with a user number that no running process
+#               has: a container without user namespaces can have processes with the user number of a host account
 #   --no-sshd   with --service: do not install the sshd drop-in (see below)
 #   --interactive  with --service: ask for the authentik and sudo values (needs a terminal)
 #   --trusted-network  with --service, hub only: a quick start WITHOUT an identity provider. The new config has
@@ -83,6 +84,7 @@
 # skips the sshd drop-in and prints the command instead), SSHD_DROPIN_TIMEOUT (seconds, default 20:
 # the time limit of the sshd drop-in call; tests set it low), AUTHENTIK_SETUP_TIMEOUT (seconds, default 180)
 # and ELEVATE_TIMEOUT (seconds, default 60): the time limits of the authentik setup and the elevate install.
+# PROC_DIR (default /proc): where the user numbers of the running processes are read, also those of containers.
 # USER_PASSWD_LINE: the passwd line of --user (tests; default: getent passwd <name>). With --user, PREFIX,
 # SYSTEMD_DIR and CONFIG_DIR come from the account's home.
 set -euo pipefail
@@ -206,13 +208,31 @@ refuse_other_role() {
   echo "error: $conf belongs to a $([ "$is_node" -eq 1 ] && echo node || echo hub). A hub and a node need two accounts: a session of the node could read the keys of the hub" >&2
   exit 1
 }
+# The user and group numbers of all running processes, one on each line. The processes of a container are in it too.
+process_ids() { cat "${PROC_DIR:-/proc}"/[0-9]*/status 2>/dev/null | awk '/^[UG]id:/ { for (field = 2; field <= 5; field++) print $field }' | sort -u; }
+# A free number for the account of the hub. A container without user namespaces shares the numbers of the machine: its
+# process with the same number could read the files of the hub. Images take their numbers from 999 down, as useradd does,
+# so the search starts lower. That also helps with a container that does not run now.
+free_system_id() {
+  local number used
+  used=$(process_ids || true)
+  for ((number = 899; number >= 500; number--)); do
+    if grep -qx "$number" <<< "$used"; then continue; fi
+    if getent passwd "$number" >/dev/null || getent group "$number" >/dev/null; then continue; fi
+    echo "$number"
+    return 0
+  done
+  return 1
+}
 # Makes the account of --create-user: a group and a home of its own (mode 700), no password and no other group. The
 # hub gets a system account without a login shell. A node gets a login shell, because its sessions run commands.
 create_account() {
-  local args=(--create-home --user-group --groups "")
+  local args=(--create-home --user-group --groups "") number
   command -v useradd >/dev/null 2>&1 || { echo "error: useradd was not found. Make the account $RUN_USER yourself, then use --user $RUN_USER" >&2; exit 1; }
   if [ "$HUB_ONLY" -eq 1 ]; then
     args+=(--system --home-dir "/var/lib/$RUN_USER" --shell "$(command -v nologin || echo /usr/sbin/nologin)")
+    number=$(free_system_id) || { echo "error: no user number from 500 to 899 is free. Make the account $RUN_USER yourself, then use --user $RUN_USER" >&2; exit 1; }
+    args+=(--uid "$number")
   else
     args+=(--shell /bin/bash)
   fi
@@ -230,6 +250,20 @@ warn_root_paths() {
   if grep -q NOPASSWD <<< "$(sudo -n -l -U "$RUN_USER" 2>/dev/null || true)"; then
     echo "warning: $RUN_USER has sudo rules without a password (NOPASSWD): through them, $what may become root. See: sudo -l -U $RUN_USER" >&2
   fi
+}
+# An account of the hub that exists may share its user number with a container. The processes of a container are in
+# another PID namespace than this script.
+warn_shared_number() {
+  local proc=${PROC_DIR:-/proc} own status folder
+  own=$(readlink "$proc/self/ns/pid" 2>/dev/null || true)
+  [ "$HUB_ONLY" -eq 1 ] && [ -n "$own" ] || return 0
+  for status in "$proc"/[0-9]*/status; do
+    folder=${status%/status}
+    grep -qE "^Uid:[[:space:]]+${USER_UID}[[:space:]]" "$status" 2>/dev/null || continue
+    [ "$(readlink "$folder/ns/pid" 2>/dev/null || echo "$own")" != "$own" ] || continue
+    echo "warning: a process in a container has the user number of $RUN_USER ($USER_UID), so it could read the keys of the hub if it gets out of the container. Use an account with another number: --create-user <name>" >&2
+    return 0
+  done
 }
 if [ -n "$RUN_USER" ]; then
   [[ "$RUN_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "error: $ACCOUNT_FLAG $RUN_USER is not a valid account name" >&2; exit 2; }
@@ -447,6 +481,7 @@ if [ -n "$CREATE_USER" ]; then
   echo "Created the account $RUN_USER (home $USER_HOME, no password)"
 elif [ -n "$RUN_USER" ]; then
   warn_root_paths
+  warn_shared_number
 fi
 
 [ -z "$RUN_USER" ] || make_owned_dir "$DEST_DIR"
@@ -518,6 +553,8 @@ set_trusted_public_url() {
   local escaped=${url//|/\\|}
   sed -i "s|^public_url = .*|public_url = \"$escaped\"|" "$CONF"
   echo "Set public_url = \"$url\" in $CONF"
+  # No proxy can stand in front of such a hub, so the port of the address is the port that the hub listens on.
+  if [[ "$url" =~ :([0-9]+)$ ]]; then sed -i "s|^port = [0-9]*|port = ${BASH_REMATCH[1]}|" "$CONF"; fi
 }
 
 # Config: create once; never touch existing files.
@@ -783,6 +820,8 @@ fi
 FLAGS="--service"; [ "$NODE" -eq 0 ] || FLAGS="--service --node"
 [ "$HUB_ONLY" -eq 0 ] || FLAGS="--service --hub-only"
 [ -z "$RUN_USER" ] || FLAGS="$FLAGS --user $RUN_USER"
+[ "$NO_SSHD" -eq 0 ] || FLAGS="$FLAGS --no-sshd"
+FLAGS="$FLAGS $(quote_args "$SRC")"
 if [ "${#MISSING[@]}" -gt 0 ]; then
   echo
   echo "Not enabling the service yet. Fill in:"

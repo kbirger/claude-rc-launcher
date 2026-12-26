@@ -57,7 +57,7 @@ function parseTextList(value: unknown): string[] {
   return value;
 }
 
-/** The list of nodes of a PATCH: the rules of a new target, and each host must exist. */
+/** The list of nodes of a target. Each host must exist, and a hub that runs no sessions has no host `local`. */
 export function parseNodes(value: unknown, knownHosts: () => string[]): string[] {
   const nodes = parseTextList(value);
   if (nodes.length > MAX_NODES) throw new HttpError(400, `nodes can hold at most ${MAX_NODES} host ids`);
@@ -106,12 +106,12 @@ function parseReach(body: Record<string, unknown>) {
 }
 
 /** The body of a new target. The checks run in the order of the fields. */
-export function parseNewTarget(body: Record<string, unknown>): NewTargetInput {
+export function parseNewTarget(body: Record<string, unknown>, knownHosts: () => string[]): NewTargetInput {
   const id = text(body, "id");
   const account = text(body, "account");
   const { systemType } = body;
   if (!isSystemType(systemType)) throw new HttpError(400, "systemType is not valid");
-  const nodes = parseTextList(body.nodes);
+  const nodes = parseNodes(body.nodes, knownHosts);
 
   return { id, account, systemType, nodes, ...parseKeyPlace(body, systemType), ...parseReach(body) };
 }

@@ -571,6 +571,14 @@ describe("targets", () => {
     expect(targets.list()).toEqual([]);
   });
 
+  test("POST /targets refuses a node that the hub does not know", async () => {
+    const { call, targets } = await setup();
+    const body = { id: "nas", address: "10.0.0.5", account: "root", systemType: "linux", nodes: ["node1", "gone"] };
+    const refused = await call("POST", "/targets", "admin", body);
+    expect([refused.status, refused.body.error]).toEqual([400, "no such host: gone"]);
+    expect(targets.list()).toEqual([]);
+  });
+
   test("POST /targets with managedHost and no address takes the address from the host", async () => {
     const { call, targets } = await setup();
     const made = await call("POST", "/targets", "admin", {
