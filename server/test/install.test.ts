@@ -352,7 +352,9 @@ describe.skipIf(process.platform !== "linux")("install-binary.sh --hub-only and 
     const outcome = run([...hubOnly, bin], env);
     expect(outcome.code).toBe(0);
     const args = useradd() ?? [];
-    expect(args.join(" ")).toStartWith("--create-home --user-group --groups  --system --home-dir /var/lib/claude-rc-hub");
+    expect(args.join(" ")).toStartWith(
+      "--create-home --user-group --groups  --system --home-dir /var/lib/claude-rc-hub",
+    );
     expect(args.join(" ")).toMatch(/--shell \S*nologin claude-rc-hub$/);
     expect(mode(home)).toBe(0o700);
     expect(mode(conf)).toBe(0o600);
