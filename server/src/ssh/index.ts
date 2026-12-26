@@ -2,6 +2,8 @@
 // do too: platform/linux/ and platform/windows/ build their SSH wiring from these parts.
 export { publicKeyBlob, publicKeyLine } from "./agentproto";
 export { GrantAgent } from "./node/GrantAgent";
+export { InstanceAgent } from "./node/InstanceAgent";
+export type { InstanceAgentOptions } from "./node/InstanceAgent";
 export { UnixAgentTransport } from "./node/UnixAgentTransport";
 export type { AgentTransport, ConnectionHandler, RawConnection } from "./node/agenttransport";
 export type { GrantAgentFactory } from "./node/NodeGrantManager";

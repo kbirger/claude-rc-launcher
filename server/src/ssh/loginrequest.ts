@@ -71,9 +71,9 @@ function same(left: Uint8Array, right: Uint8Array): boolean {
   return left.length > 0 && Buffer.from(left).equals(right);
 }
 
-/** The key blob of a `<type> <base64>` line. Empty when the line has no key. */
-function blobOf(line: string): Uint8Array {
-  return Buffer.from(line.split(" ")[1] ?? "", "base64");
+/** True when `hostKey` is the key blob of the pinned `<type> <base64>` line. A line without a key takes no host. */
+export function isPinnedHost(hostKey: Uint8Array, pinnedLine: string): boolean {
+  return same(hostKey, Buffer.from(pinnedLine.split(" ")[1] ?? "", "base64"));
 }
 
 /** Why a login is not to the account with the key of the grant. */
@@ -86,8 +86,8 @@ function accountProblem(login: LoginRequest, input: LoginCheck): string | undefi
 }
 
 /** Why a connection is not to the pinned host, or why the login is not for that connection. */
-function bindingProblem(binding: HostBinding, pinned: Uint8Array, login: LoginRequest): string | undefined {
-  if (!same(binding.hostKey, pinned)) return "the connection is to another host key";
+function bindingProblem(binding: HostBinding, pinnedLine: string, login: LoginRequest): string | undefined {
+  if (!isPinnedHost(binding.hostKey, pinnedLine)) return "the connection is to another host key";
   if (!bindingHolds(binding)) return "the host key did not sign the connection";
   return same(login.sessionId, binding.sessionId) ? undefined : "the login is for another connection";
 }
@@ -101,7 +101,6 @@ export function loginProblem(input: LoginCheck): string | undefined {
   if (!login) return "the data to sign is not an SSH login";
   const problem = accountProblem(login, input);
   if (problem) return problem;
-  const pinned = blobOf(input.hostKey);
-  if (login.hostKey && !same(login.hostKey, pinned)) return "the login is for another host key";
-  return input.binding && bindingProblem(input.binding, pinned, login);
+  if (login.hostKey && !isPinnedHost(login.hostKey, input.hostKey)) return "the login is for another host key";
+  return input.binding && bindingProblem(input.binding, input.hostKey, login);
 }
