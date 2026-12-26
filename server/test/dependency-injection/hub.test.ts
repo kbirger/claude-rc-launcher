@@ -193,6 +193,7 @@ for (const [what, change, withIdentity, message] of [
 }
 
 test("the hub stops its parts in the stated order", async () => {
+  const started: string[] = [];
   const stopped: string[] = [];
   const part = (name: string) => ({ start: () => {}, stop: () => void stopped.push(name) });
   const lifecycle = hubLifecycle({
@@ -212,9 +213,13 @@ test("the hub stops its parts in the stated order", async () => {
     processTrees: part("processTrees"),
     processWatches: part("processWatches"),
     sessionsStore: part("sessionsStore"),
+    update: {
+      background: { start: () => void started.push("updateChecks"), stop: () => void stopped.push("updateChecks") },
+    },
   });
 
   await lifecycle.start();
+  expect(started).toEqual(["updateChecks"]);
   lifecycle.stop();
   await Bun.sleep(0);
 
@@ -223,6 +228,7 @@ test("the hub stops its parts in the stated order", async () => {
     "hubSsh",
     "hubSudo",
     "offRecord",
+    "updateChecks",
     "stopping",
     "watchers",
     "beatLoop",
@@ -381,4 +387,17 @@ test("a local update step reaches the step writer with the host local", async ()
   defined(seen.hooks).onStep?.({ step: "downloading", to: "9.9.9" });
 
   expect(steps).toEqual([["local", { step: "downloading", to: "9.9.9" }]]);
+});
+
+test("the result of the authentik checks of the hub clears the warning of its own entry", async () => {
+  const { seen, parts } = await localHub();
+  const { record } = defined(parts.tracking);
+  const base = { host: "local", startedAt: "2026-12-25T12:00:00.000Z", startedBy: "kir", from: "1.0.0" };
+  await record.set({ ...base, status: "updated", warning: "authentik: waiting", authentikCheck: "c1" });
+
+  defined(seen.hooks).onAuthentikCheck?.({ id: "c1" });
+  // The record works through its changes in order, so this write ends after the one of the check.
+  await record.setIf({ ...base, status: "updated" }, () => false);
+
+  expect(record.list()).toEqual([{ ...base, status: "updated" }]);
 });

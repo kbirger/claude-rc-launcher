@@ -366,9 +366,14 @@ function Send-EnvironmentChange {
 
 # The problems that keep the service from starting. Empty when config.toml is ready.
 function Get-ConfigProblems([string]$Path) {
-  $active = @(Get-Content -LiteralPath $Path | Where-Object { $_ -notmatch '^\s*#' })
+  # Comments are cut off first, also those after a value. A # inside quotes is not a comment.
+  $active = @(Get-Content -LiteralPath $Path | ForEach-Object { ($_ -replace '^((?:[^"''#]|"[^"]*"|''[^'']*'')*)#.*$', '$1').Trim() })
   $problems = @()
-  if ($active -match 'replace-with|example\.com|__SERVICE_USER__') { $problems += 'replace the placeholder values (example.com, replace-with-..., __SERVICE_USER__)' }
+  $placeholders = @()
+  for ($index = 0; $index -lt $active.Count; $index++) {
+    if ($active[$index] -match 'replace-with|example\.com|__SERVICE_USER__') { $placeholders += "      line $($index + 1): $($active[$index])" }
+  }
+  if ($placeholders.Count -gt 0) { $problems += (@('replace the placeholder values:') + $placeholders) -join [Environment]::NewLine }
   if (-not ($active -match '^\s*\[\[node_auth\.(hub_key|secret)\]\]')) { $problems += 'enable at least one [[node_auth.hub_key]] or [[node_auth.secret]]' }
   $problems
 }

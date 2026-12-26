@@ -1,3 +1,4 @@
+import type { Part } from "../shared/Lifecycle";
 import type { RunResult } from "../shared/runner";
 
 export type StepName =
@@ -11,9 +12,17 @@ export type StepName =
   | "failed"
   | "up-to-date";
 
+/** How the later checks of the authentik blueprint ended. Without an error, authentik matches the release. */
+export interface AuthentikCheck {
+  /** The `check` of the report that started the checks. */
+  id: string;
+  error?: string;
+}
+
 export interface UpdateHooks {
   onStep?(options: { step: StepName; to?: string; client?: string; detail?: string }): void;
   onLog?(line: string): void;
+  onAuthentikCheck?(result: AuthentikCheck): void;
 }
 
 export interface ClientResult {
@@ -31,6 +40,11 @@ export interface ComponentResult {
   to?: string;
   detail?: string;
   error?: string;
+  /**
+   * Only on a failure that can end by itself: the id of the checks that go on after the update. Their result comes later,
+   * as an `AuthentikCheck`. A hub that does not know this field shows the failure as it is.
+   */
+  check?: string;
 }
 
 export interface UpdateReport {
@@ -46,6 +60,8 @@ export interface UpdateReport {
 /** Updates this machine. One instance per process: it holds the lock that refuses a second run. */
 export interface Updater {
   run(release?: string): Promise<UpdateReport>;
+  /** The work that goes on after an update, also after the restart. Missing when there is none. */
+  readonly background?: Part | undefined;
 }
 
 /**

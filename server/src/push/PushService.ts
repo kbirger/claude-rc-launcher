@@ -3,16 +3,36 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { logToken } from "../roles";
+import { atLeast, isRole, logToken } from "../roles";
+import type { Role } from "../roles";
 
-// Web Push for SSH requests. The hub holds one VAPID key pair (`<dir>/vapid.json`) and the device subscriptions of its
-// admins (`<dir>/subscriptions.json`). Both files have mode 600 in a folder with mode 700. A write goes through a
-// temporary file that is created with O_EXCL, and then a rename. All writes run in one promise chain, so two calls
-// cannot lose an entry. `send` never rejects: a push is a hint, and the request is still in the app.
+// Web Push for the people of the hub. The hub holds one VAPID key pair (`<dir>/vapid.json`) and the device
+// subscriptions of its users (`<dir>/subscriptions.json`). Both files have mode 600 in a folder with mode 700. A write
+// goes through a temporary file that is created with O_EXCL, and then a rename. All writes run in one promise chain, so
+// two calls cannot lose an entry. `send` never rejects: a push is a hint, and the request is still in the app.
+//
+// Any signed-in user can register a device, so every message names its audience. The role of a user comes from the
+// login and cannot be looked up later: each entry holds the role that its user had when the device was registered. The
+// app registers the device again at each start, which brings the role up to date.
 
 export interface PushSubscriptionJson {
   endpoint: string;
   keys: { p256dh: string; auth: string };
+}
+
+/** The user who registers a device, with the role of the login that does it. */
+export interface PushOwner {
+  id: string;
+  role: Role;
+}
+
+/** Who gets a message: the devices whose user has at least this role. */
+export interface PushAudience {
+  role: Role;
+}
+
+interface StoredSubscription extends PushSubscriptionJson {
+  role: Role;
 }
 
 export interface PushMessage {
@@ -36,7 +56,9 @@ export type PushTransport = (
 
 const MAX_PER_USER = 20;
 const MAX_BYTES = 1024 * 1024;
-const VERSION = 1;
+const VAPID_VERSION = 1;
+/** Version 2 holds the role in each entry. A hub that knows only version 1 ignores the file, so it cannot send admin messages to everyone. */
+const SUBSCRIPTIONS_VERSION = 2;
 const TTL_SECONDS = 600;
 const TIMEOUT_MS = 10_000;
 
@@ -59,14 +81,29 @@ function isSubscription(value: unknown): value is PushSubscriptionJson {
   );
 }
 
+const isStored = (value: unknown): value is StoredSubscription =>
+  isSubscription(value) && isRole((value as Partial<StoredSubscription>).role);
+
+/** The entries of one user in a file of version 1. Only an admin could register a device then. */
+const storedFromV1 = (list: unknown[]): StoredSubscription[] =>
+  list.filter(isSubscription).map((item) => ({ ...item, role: "admin" }));
+
+/** How to read the entries of one user, for each version of the file. */
+const READERS = new Map<unknown, (list: unknown[]) => StoredSubscription[]>([
+  [1, storedFromV1],
+  [SUBSCRIPTIONS_VERSION, (list) => list.filter(isStored)],
+]);
+
 /** Reads the subscriptions file. Text that is too big or has the wrong shape gives no subscriptions. Throws on invalid JSON. */
-function subscriptionsFromText(text: string): Map<string, PushSubscriptionJson[]> {
-  const subs = new Map<string, PushSubscriptionJson[]>();
+function subscriptionsFromText(text: string): Map<string, StoredSubscription[]> {
+  const subs = new Map<string, StoredSubscription[]>();
   const parsed: unknown = text.length > MAX_BYTES ? undefined : JSON.parse(text);
-  if (!isRecord(parsed) || parsed.version !== VERSION || !isRecord(parsed.subscriptions)) return subs;
+  if (!isRecord(parsed) || !isRecord(parsed.subscriptions)) return subs;
+  const read = READERS.get(parsed.version);
+  if (!read) return subs;
 
   for (const [user, list] of Object.entries(parsed.subscriptions)) {
-    if (Array.isArray(list)) subs.set(user, list.filter(isSubscription).slice(-MAX_PER_USER));
+    if (Array.isArray(list)) subs.set(user, read(list).slice(-MAX_PER_USER));
   }
 
   return subs;
@@ -119,7 +156,7 @@ export class PushService {
   private readonly transport: PushTransport;
   private readonly audit: (line: string) => void;
   private vapid?: Promise<Vapid>;
-  private subs?: Map<string, PushSubscriptionJson[]>;
+  private subs?: Map<string, StoredSubscription[]>;
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(options: { dir: string; subject: string; transport?: PushTransport; audit?: (line: string) => void }) {
@@ -134,8 +171,8 @@ export class PushService {
     return (await this.loadVapid()).publicKey;
   }
 
-  /** Stores a device subscription of a user. The same endpoint replaces the old entry. At most 20 for each user. */
-  async subscribe(userId: string, sub: PushSubscriptionJson): Promise<void> {
+  /** Stores a device subscription of a user, with the role of now. The same endpoint replaces the old entry. At most 20 for each user. */
+  async subscribe(owner: PushOwner, sub: PushSubscriptionJson): Promise<void> {
     let url: URL;
 
     try {
@@ -146,9 +183,10 @@ export class PushService {
 
     if (url.protocol !== "https:") throw new PushValidationError("the push endpoint must use https");
     if (!isSubscription(sub)) throw new PushValidationError("the push subscription needs keys");
-    const entry: PushSubscriptionJson = {
+    const entry: StoredSubscription = {
       endpoint: sub.endpoint,
       keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
+      role: owner.role,
     };
     await this.exclusive(async () => {
       const subs = this.loadSubs();
@@ -158,11 +196,11 @@ export class PushService {
         if (rest.length !== list.length) subs.set(user, rest);
       }
 
-      const list = [...(subs.get(userId) ?? []), entry];
-      subs.set(userId, list.slice(-MAX_PER_USER));
+      const list = [...(subs.get(owner.id) ?? []), entry];
+      subs.set(owner.id, list.slice(-MAX_PER_USER));
       await this.saveSubs(subs);
     });
-    this.audit(`audit push subscribe user=${logToken(userId)} host=${logToken(url.host)}`);
+    this.audit(`audit push subscribe user=${logToken(owner.id)} role=${owner.role} host=${logToken(url.host)}`);
   }
 
   /** Removes an entry of this user. False when the user has no such entry. */
@@ -180,15 +218,17 @@ export class PushService {
     return removed;
   }
 
-  /** Sends the message to every stored subscription. A dead entry (404, 410) is deleted. Never rejects. */
-  async send(message: PushMessage): Promise<void> {
+  /** Sends the message to the stored subscriptions of the audience. A dead entry (404, 410) is deleted. Never rejects. */
+  async send(message: PushMessage, audience: PushAudience): Promise<void> {
     try {
       const vapid = { ...(await this.loadVapid()), subject: this.subject };
       const all = await this.exclusive(() => Promise.resolve([...this.loadSubs().values()].flat()));
+      const receivers = all.filter((sub) => atLeast(sub.role, audience.role));
       const payload = JSON.stringify(message);
       const dead = new Set<string>();
       await Promise.all(
-        all.map(async (sub) => {
+        receivers.map(async ({ endpoint, keys }) => {
+          const sub: PushSubscriptionJson = { endpoint, keys };
           const host = logToken(hostOf(sub.endpoint));
 
           try {
@@ -242,7 +282,7 @@ export class PushService {
 
       const keys = webpush.generateVAPIDKeys();
       const vapid = { publicKey: keys.publicKey, privateKey: keys.privateKey };
-      await this.writeFile("vapid.json", JSON.stringify({ version: VERSION, ...vapid }));
+      await this.writeFile("vapid.json", JSON.stringify({ version: VAPID_VERSION, ...vapid }));
       return vapid;
     });
     this.vapid.catch(() => (this.vapid = undefined));
@@ -250,13 +290,13 @@ export class PushService {
   }
 
   /** The subscriptions in memory. The first call reads the file. A file that is missing, too big or not valid is empty. */
-  private loadSubs(): Map<string, PushSubscriptionJson[]> {
+  private loadSubs(): Map<string, StoredSubscription[]> {
     if (this.subs) return this.subs;
     this.subs = this.readSubs();
     return this.subs;
   }
 
-  private readSubs(): Map<string, PushSubscriptionJson[]> {
+  private readSubs(): Map<string, StoredSubscription[]> {
     try {
       const text = readFileSync(join(this.dir, "subscriptions.json"), "utf8");
       return subscriptionsFromText(text);
@@ -265,9 +305,9 @@ export class PushService {
     }
   }
 
-  private async saveSubs(subs: Map<string, PushSubscriptionJson[]>): Promise<void> {
+  private async saveSubs(subs: Map<string, StoredSubscription[]>): Promise<void> {
     const subscriptions = Object.fromEntries([...subs].filter(([, list]) => list.length > 0));
-    await this.writeFile("subscriptions.json", JSON.stringify({ version: VERSION, subscriptions }));
+    await this.writeFile("subscriptions.json", JSON.stringify({ version: SUBSCRIPTIONS_VERSION, subscriptions }));
   }
 
   private async writeFile(name: string, text: string): Promise<void> {

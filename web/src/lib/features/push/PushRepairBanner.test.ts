@@ -35,23 +35,23 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function show(admin: boolean) {
+function show(signedIn: boolean) {
   const target = document.createElement("div");
   document.body.append(target);
-  const mounted = mount(PushRepairBanner, { target, props: { admin, api } });
+  const mounted = mount(PushRepairBanner, { target, props: { signedIn, api } });
   open.push(() => unmount(mounted));
   flushSync();
   return target;
 }
 
-test("an admin who chose notifications sees a banner when the browser does not allow them", async () => {
+test("a user who chose notifications sees a banner when the browser does not allow them", async () => {
   localStorage.setItem("claude-rc:push", "on");
   const target = show(true);
   await vi.waitFor(() => expect(target.textContent).toContain("does not allow them"));
   expect(target.querySelector("a")?.getAttribute("href")).toBe("/settings/notifications");
 });
 
-test("nothing shows and nothing is called for someone who is not an admin", async () => {
+test("nothing shows and nothing is called before the user is known", async () => {
   localStorage.setItem("claude-rc:push", "on");
   const target = show(false);
   await new Promise((resolve) => setTimeout(resolve, 20));

@@ -11,7 +11,8 @@ export type BannerItem =
   | { kind: "by-hand"; host: string; message: string }
   | { kind: "offline-after-hub-update"; hosts: string[] }
   | { kind: "failed"; host: string; error: string; id?: string }
-  | { kind: "warning"; host: string; warning: string; id: string }
+  /** `waiting`: the machine still checks, and the warning can go away by itself. */
+  | { kind: "warning"; host: string; warning: string; id: string; waiting?: true }
   | { kind: "updating"; host: string; name: string; step?: string }
   | { kind: "reinstall-service"; hosts: string[] }
   | { kind: "latest-unknown" };
@@ -200,7 +201,15 @@ const failedItems: Section = (ctx) =>
 const warningItems: Section = (ctx) =>
   ctx.entries.flatMap(({ id, entry }): BannerItem[] =>
     entry.warning && entry.status !== "running"
-      ? [{ kind: "warning", host: ctx.nameOf(id), warning: entry.warning, id }]
+      ? [
+          {
+            kind: "warning",
+            host: ctx.nameOf(id),
+            warning: entry.warning,
+            id,
+            ...(entry.authentikCheck === undefined ? {} : { waiting: true }),
+          },
+        ]
       : [],
   );
 

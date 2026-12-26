@@ -1,7 +1,7 @@
 import type { InstancesPayload } from "../instances";
 import type { SessionsPayload } from "../sessions";
 import type { MessageBus, TopicMessage, TopicName } from "../shared/MessageBus";
-import type { StepName } from "../updates";
+import type { AuthentikCheck, StepName } from "../updates";
 import type { NodeEvent } from "./NodeStreamState";
 
 /**
@@ -40,6 +40,8 @@ export interface NodeSnapshot {
   sessions: SessionsPayload | null;
   /** Null before the first scan. An old node leaves the field out. */
   instances: InstancesPayload | null;
+  /** The last result of the later authentik checks, for a hub that was away when it came. Missing when there is none. */
+  authentikCheck?: AuthentikCheck;
 }
 
 /** The name of a topic that the node stream sends. */

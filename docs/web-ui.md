@@ -32,7 +32,7 @@ All cards in a row have the same height, and the buttons of each card are on its
 
 The bar at the bottom has three buttons: Sessions, the Menu button in the middle, and Instances. The menu opens a sheet with these entries: Sessions, Instances, Nodes, Updates, Access requests (for an admin only), the Settings group, a link to the GitHub repository, and Log out with your name.
 
-Settings opens and closes a group with four entries: Appearance, Notifications, SSH access and Phone app. Only an admin sees Notifications, SSH access and Phone app. The group is open when one of its pages shows. In the sidebar that is collapsed to icons, Settings opens Appearance.
+Settings opens and closes a group with four entries: Appearance, Notifications, SSH access and Phone app. Only an admin sees SSH access and Phone app. The group is open when one of its pages shows. In the sidebar that is collapsed to icons, Settings opens Appearance.
 
 <img src="images/screens/menu.png" alt="The menu sheet" width="300">
 
@@ -608,9 +608,9 @@ The Android app shows this web UI in a full-screen web view. The web UI finds th
 
 ## Notifications
 
-Open Notifications from Settings in the menu. The switch Notify this device is for admins. If you turn it on, the browser asks for permission to show notifications. The hub then sends a push message to this device for each new request. If you turn it off, the hub forgets the device. If the browser cannot do push, the page says so. If the permission is blocked, the page tells you to allow notifications for the site in the browser settings. Read [SSH delegation](ssh-delegation.md#notifications).
+Open Notifications from Settings in the menu. Every user has the switch Notify this device. The text below it says which messages you get: an admin gets SSH and sudo requests, and there are no messages for other roles yet. If you turn it on, the browser asks for permission to show notifications. The hub then sends the push messages for your role to this device. If you turn it off, the hub forgets the device. If the browser cannot do push, the page says so. If the permission is blocked, the page tells you to allow notifications for the site in the browser settings. Read [SSH delegation](ssh-delegation.md#notifications).
 
-The device remembers your choice, in the local storage of the browser. Only the switch changes it. Each time an admin opens the app with the choice on, the app registers the device with the hub again, and makes a new subscription when the browser lost it. So a device that the hub dropped comes back by itself. The app never asks for the permission on its own. When the choice is on but the browser does not allow notifications, a banner at the top of the app says so and links to the Notifications page. When the browser replaces the subscription, the service worker registers the new one. If the background worker of the app does not start within 10 seconds, the switch shows an error: close the app completely and open it again.
+The device remembers your choice, in the local storage of the browser. Only the switch changes it. Each time you open the app with the choice on, the app registers the device with the hub again, which also tells the hub your role, and makes a new subscription when the browser lost it. So a device that the hub dropped comes back by itself. The app never asks for the permission on its own. When the choice is on but the browser does not allow notifications, a banner at the top of the app says so and links to the Notifications page. When the browser replaces the subscription, the service worker registers the new one. If the background worker of the app does not start within 10 seconds, the switch shows an error: close the app completely and open it again.
 
 ## Updates
 

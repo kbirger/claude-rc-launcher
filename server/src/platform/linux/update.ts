@@ -1,8 +1,9 @@
 import type { AuthentikBlueprintSettings } from "../../config";
 import type { RunResult } from "../../shared/runner";
-import { SingleRunUpdater, UpdateRefused } from "../../updates";
+import { SingleRunUpdater, UpdateRefused, UpdateReporter } from "../../updates";
 import type { ReleaseIo, Updater, UpdateHooks } from "../../updates";
 import type { BlueprintIo } from "./authentikupdate";
+import { BlueprintRecheck } from "./BlueprintRecheck";
 import { clientsOf, findClients } from "./clientsearch";
 import type { FindClientsInput } from "./clientsearch";
 import {
@@ -66,17 +67,29 @@ function refuseUnlessInstalled(env: UpdateEnv): void {
     throw new UpdateRefused(409, `this process is not the installed service: ${unitPath} is missing`);
 }
 
+/** The later checks of authentik, only on the authentik host. */
+function recheckOf(env: UpdateEnv, hooks: UpdateHooks): BlueprintRecheck | undefined {
+  const { authentik, blueprintIo } = env;
+  if (!authentik || !blueprintIo) return undefined;
+  const reporter = new UpdateReporter(hooks);
+  return new BlueprintRecheck(blueprintIo, authentik, (result) => {
+    reporter.authentikCheck(result);
+  });
+}
+
 /**
  * Updates the machine it runs on from a GitHub release: the client copies first, then the service binary. A new
  * service binary is started by the watchdog, which restarts the service and rolls it back if it does not stay
  * active. Throws UpdateRefused for a request it does not take. Every other failure is a report with status `failed`.
  */
 export function createServiceUpdater(env: UpdateEnv, hooks: UpdateHooks = {}): Updater {
+  const recheck = recheckOf(env, hooks);
   return new SingleRunUpdater({
     hooks,
+    background: recheck,
     refuseUnlessInstalled: () => {
       refuseUnlessInstalled(env);
     },
-    execute: (reporter, release) => new ServiceUpdateRun(env, reporter, release).execute(),
+    execute: (reporter, release) => new ServiceUpdateRun(env, reporter, release, recheck).execute(),
   });
 }

@@ -6,8 +6,14 @@ const shape = (admin: boolean) =>
     "children" in entry ? [entry.label, entry.children.map((child) => child.label)] : entry.label,
   );
 
-test("a non-admin has Settings with Appearance only", () => {
-  expect(shape(false)).toEqual(["Sessions", "Instances", "Nodes", "Updates", ["Settings", ["Appearance"]]]);
+test("a non-admin has Settings with Appearance and Notifications", () => {
+  expect(shape(false)).toEqual([
+    "Sessions",
+    "Instances",
+    "Nodes",
+    "Updates",
+    ["Settings", ["Appearance", "Notifications"]],
+  ]);
 });
 
 test("an admin has the four settings views", () => {

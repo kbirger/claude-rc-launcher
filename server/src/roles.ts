@@ -202,9 +202,9 @@ const RULES: Rule[] = [
     "/sudo/devices/changes/:id/deny",
   ]),
   ...rows("admin", "DELETE", ["/sudo/devices/:kid"]),
-  // Push notifications: registering a device is for admins, who approve SSH requests.
-  ...rows("admin", "GET", ["/push/key"]),
-  ...rows("admin", "POST", ["/push/subscribe", "/push/unsubscribe"]),
+  // Push notifications: any user can register a device. Each message names the role that gets it (`PushService.send`).
+  ...rows("read", "GET", ["/push/key"]),
+  ...rows("read", "POST", ["/push/subscribe", "/push/unsubscribe"]),
   // read
   ...rows("read", "GET", ["/hosts/:host/fs"], true),
   ...rows("read", "GET", [

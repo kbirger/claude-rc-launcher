@@ -58,6 +58,15 @@ function listenToUpdateOutcomes(bus: Pick<HubBus, "subscribe">, history: UpdateH
   });
 }
 
+/** A machine whose update still waited for authentik says how that ended: the entry loses its warning or gets the error. */
+function listenToAuthentikChecks(bus: Pick<HubBus, "subscribe">, record: UpdateRecord): void {
+  bus.subscribe("node.authentik.check", ({ host, value }) => {
+    record.finishAuthentikCheck(host, value).catch((err: unknown) => {
+      console.error(`cannot record the authentik check: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  });
+}
+
 /** The update state that a hub reads from disk. A test hub can have none. */
 export interface UpdateState {
   updateLog: UpdateLog | undefined;
@@ -70,6 +79,7 @@ export async function loadUpdateState(cfg: Config, bus: HubBus): Promise<Require
   const record = await UpdateRecord.load({ stateDir: cfg.stateDir, bus });
   const history = await UpdateHistory.load({ stateDir: cfg.stateDir });
   listenToUpdateOutcomes(bus, history, updateLog);
+  listenToAuthentikChecks(bus, record);
   // A hub update that restarted this process is settled before the first request.
   await record.reconcileHub(VERSION);
   await record.markStaleRunning();
@@ -115,6 +125,9 @@ function hubUpdater({ driver, updateLog, localSink }: UpdatesDeps): Updater {
     },
     onLog: (line) => {
       updateLog?.add("local", line);
+    },
+    onAuthentikCheck: (result) => {
+      localSink.publish("authentik.check", result);
     },
   });
 }

@@ -287,10 +287,10 @@
         {/if}
         <!-- The Updates page shows the whole panel itself. Only an admin can act on an update, so everyone else gets the small
        indicators (the arrow in the host picker, the node list) and no banner. -->
-        <!-- Only once the user is known: the push routes need an admin. -->
         <StepReturnBar />
         {#if !inApp}
-          <PushRepairBanner admin={meQ.data !== undefined && can(meQ.data.role, "admin")} />
+          <!-- Only once the user is known: the push routes need a login. -->
+          <PushRepairBanner signedIn={meQ.data !== undefined} />
         {/if}
         {#if page.url.pathname !== "/updates" && can(meQ.data?.role, "admin", meQ.data !== undefined)}
           <UpdateBanner {hosts} updates={updatesQ.data ?? []} latestError={latestQ.isError} />

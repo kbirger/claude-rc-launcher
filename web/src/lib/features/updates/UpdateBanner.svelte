@@ -321,7 +321,7 @@
               that machine.
             </span>
           {:else if item.kind === "warning"}
-            <span class="text-destructive">{item.host}: {item.warning}</span>
+            <span class={item.waiting ? "text-muted-foreground" : "text-destructive"}>{item.host}: {item.warning}</span>
           {:else if item.kind === "failed"}
             <span>Update of {item.host} failed: {item.error}</span>
             {#if item.id}<UpdateOutput host={item.id} open={panelOpenByDefault(lastEntry(updates, item.id))} />{/if}
