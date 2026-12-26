@@ -108,7 +108,8 @@ sequenceDiagram
 ```
 
 `ssh` keeps its connection to the target open while the agent waits. The server sets the limit: 120 seconds by default
-for OpenSSH (`LoginGraceTime`). If the owner is slower, this login fails. The request still waits for 10 minutes, and
+for OpenSSH (`LoginGraceTime`). `ssh` does not notice that limit while it waits for its agent. So the agent gives up
+after 115 seconds, and this login fails. The request still waits for 10 minutes, and
 an approval in that time makes the grant. The next login then works at once.
 
 ## Decision 1: an included ssh config

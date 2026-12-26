@@ -9,6 +9,12 @@ import { GrantEndedError } from "./PendingSigns";
 import type { ForwardSign } from "./PendingSigns";
 import type { AccessPair, TargetSummary } from "./SshBroker";
 
+/**
+ * How long a login waits for the owner. OpenSSH servers close a login after 120 seconds (`LoginGraceTime`), and a client
+ * that waits for its agent does not notice. So the agent gives up shortly before that.
+ */
+const DEFAULT_LOGIN_WAIT_MS = 115_000;
+
 export interface InstanceSessionOptions {
   instanceId: string;
   /** The targets that the node has now. One without `connect` is never offered. */
@@ -18,6 +24,8 @@ export interface InstanceSessionOptions {
   connect: (pair: AccessPair) => Promise<void>;
   /** The signer of a grant (`PendingSigns.forwarder`). */
   sign: (grantId: string, binding: HostBinding) => ForwardSign;
+  /** The most time that a login waits for the owner. The access request stays open after it. Default: 115 seconds. */
+  loginWaitMs?: number;
 }
 
 type SignRequest = Extract<AgentRequest, { type: "sign" }>;
@@ -134,10 +142,23 @@ export class InstanceSession implements AgentSession {
     const { instanceId, grants, connect } = this.options;
     const active = grants.find(instanceId, targetId);
     if (active !== undefined) return active;
-    await this.whileHere(connect({ instanceId, targetId }));
+    await this.whileHere(this.withinLoginTime(connect({ instanceId, targetId })));
     const approved = grants.find(instanceId, targetId);
     if (approved === undefined) throw new GrantEndedError("the grant ended before the login");
     return approved;
+  }
+
+  /** The result of `work`. Fails when the server would have closed the login by now. */
+  private withinLoginTime(work: Promise<void>): Promise<void> {
+    const late = Promise.withResolvers<never>();
+    // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
+    const timer = setTimeout(() => {
+      late.reject(new Error("the owner did not answer in time for this login"));
+    }, this.options.loginWaitMs ?? DEFAULT_LOGIN_WAIT_MS);
+
+    return Promise.race([work, late.promise]).finally(() => {
+      clearTimeout(timer);
+    });
   }
 
   /** The result of `work`. Fails when the client leaves before it, or at the same moment. */

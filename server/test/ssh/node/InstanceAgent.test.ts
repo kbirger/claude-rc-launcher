@@ -93,8 +93,9 @@ const transport: AgentTransport = {
   },
 };
 
-const agentOn = (instanceId: string, on = transport) =>
+const agentOn = (instanceId: string, on = transport, loginWaitMs?: number) =>
   new InstanceAgent({
+    ...(loginWaitMs === undefined ? {} : { loginWaitMs }),
     instanceId,
     transport: on,
     targets: () => targets,
@@ -393,6 +394,22 @@ describe("InstanceAgent: a client that left", () => {
     ssh.close();
     await hubSaysEnded();
     expect(requests).toEqual([]);
+  });
+
+  test("a login gives up before the server would, and the next one waits with the same request", async () => {
+    agent = agentOn("i1", transport, 5);
+    await agent.start();
+    const slow = await bound();
+    await slow.send(login());
+    await Bun.sleep(20);
+    expect(slow.answers).toEqual([failureAnswer()]);
+    const next = await bound();
+    await next.send(login());
+    await approve();
+    expect(requests).toHaveLength(1);
+    expect(signEvents).toHaveLength(1);
+    await hubSigns();
+    expect(next.answers).toEqual([SIGNED]);
   });
 
   test("a stop fails the logins that wait, and a late approval signs nothing", async () => {
