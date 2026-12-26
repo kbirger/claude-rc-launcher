@@ -13,6 +13,7 @@ the run-as policy, was merged in PR 230. Step 2, single-user nodes, was merged i
 - **The hub machine's node gets a real host id** (owner, 2026-12-26: "real node").
 - **One build for both** (owner, 2026-12-26: "single binary"). On the hub machine there are two copies of it, see
   section 4.
+- **Setup takes an existing account or makes a new one** (owner, 2026-12-26). aihub gets a new one.
 - **A move command is for migration** (owner asked, 2026-12-26). This spec keeps one, `hub split`.
 
 ### Earlier drafts
@@ -32,7 +33,7 @@ After this step, the hub machine runs two processes, neither as root:
 | Process | Account | Holds | Runs sessions |
 |---|---|---|---|
 | Hub | `claude-rc-hub`, a system account with a home | the hub key, the SSH vault, push keys, the OIDC secret, host pins, update records | no |
-| Node | an ordinary account, for example `kirill` | the node's TLS key | yes, as that account |
+| Node | an ordinary account, existing or new | the node's TLS key | yes, as that account |
 
 A session on the hub machine can then reach only its own account and its own node. It cannot read the hub key. A hub
 compromise gives `claude-rc-hub`, which can send signed requests to the nodes within each node's ceiling, as today.
@@ -101,35 +102,66 @@ A user unit has fewer sandbox options than a system unit. The hub's protection i
 as `claude-rc-hub`, and its home is mode 700. The unit still sets what works for a user unit (`NoNewPrivileges=yes`,
 `PrivateTmp=yes` where the user manager allows it). The hub needs no sudo, so `NoNewPrivileges=yes` is safe there.
 
-### 5. Install a new hub
+### 5. Install a new hub, and choose the accounts
 
-New installer flags: `deploy/install-binary.sh --service --hub-only --user claude-rc-hub`. It creates the system
-account with a home if it does not exist, installs the hub in the step 2 layout, writes `local_node = "none"`, and
-enables linger. Step 2's installer refuses a hub with `--user`; this lifts that refusal for `--hub-only` only.
+The setup takes an existing account or makes a new one (owner, 2026-12-26). The same pair of flags works for a hub and
+for a single-user node:
 
-To run sessions on the same machine, install a single-user node as in step 2
-(`--service --node --user <account>`), then pair it with `claude-rc host add` and the URL
-`https://127.0.0.1:<port>`.
+| Flag | Meaning |
+|---|---|
+| `--user <name>` | Use this account. It must exist, as in step 2. |
+| `--create-user <name>` | Make this account, then use it. If it exists already, the setup stops, so that a typing error never takes over somebody's account. |
+
+```sh
+# The hub, in a new account:
+sudo deploy/install-binary.sh --service --hub-only --create-user claude-rc-hub <binary>
+# A node on the same machine, in a new account for the sessions:
+sudo deploy/install-binary.sh --service --node --create-user <name> <binary>
+```
+
+`--hub-only` without either flag makes `claude-rc-hub`, or uses it if an earlier run made it. The two flags together
+are refused.
+
+A new account gets its own group, a home with mode 700, a locked password and no other group: no `sudo`, `docker` or
+`lxd`. A hub account is a system account without a login shell. A node account gets `/bin/bash`, because sessions run
+commands in it. After the setup, the owner signs in to Claude once as the node account, and adds what the sessions
+need, such as Git and `gh` credentials.
+
+The setup refuses root, a bad account name, and one account for both the hub and a node on the same machine. For an
+existing account, it warns about each way to root that it finds: the groups `sudo`, `wheel`, `docker` and `lxd`, and
+`NOPASSWD` lines in `sudo -l -U <name>`. It does not change them.
+
+`--hub-only` installs the hub in the step 2 layout, writes `local_node = "none"` and enables linger. Step 2's
+installer refuses a hub with `--user`. That refusal stays for a hub that runs sessions. To pair the node, use
+`claude-rc host add` with the URL `https://127.0.0.1:<port>`.
 
 ### 6. Move an existing hub: `hub split`
 
 A root command, run once on the hub machine:
 
 ```sh
-sudo claude-rc-launcher hub split --node-id aihub --node-user kirill [--dry-run]
+sudo claude-rc-launcher hub split --node-id aihub --create-node-user <name> [--dry-run]
 ```
+
+| Flag | Meaning |
+|---|---|
+| `--node-user <name>` or `--create-node-user <name>` | The account of the sessions, existing or new. One of them is required. |
+| `--hub-user <name>` or `--create-hub-user <name>` | The account of the hub. Default: a new `claude-rc-hub`. |
+
+The rules for accounts are those of section 5. aihub needs a new account for its sessions (owner, 2026-12-26).
 
 It stops the hub service, then:
 
-1. creates `claude-rc-hub` and enables linger for it and for the node account;
+1. makes the accounts that do not exist yet, and enables linger for both;
 2. moves the hub parts of `/etc/claude-rc-launcher/config.toml` and the hub state from `/var/lib/claude-rc-launcher`
-   into the hub account's layout, sets `local_node = "none"`, and makes them mode 600, owned by `claude-rc-hub`;
+   into the hub account's layout, sets `local_node = "none"`, and makes them mode 600, owned by the hub account;
 3. writes the node's config in the node account's layout from the same file: `mode = "node"`, the old `[instance]`
    with `scope = "user"`, `tls.names = ["127.0.0.1"]` and the hub's public key under `[[node_auth.hub_key]]`;
 4. renames `local` to the node id in the six hub state files, and writes the node's pin once the node has made its
    certificate;
 5. installs both user units and a private copy of the binary for each account, starts the node, then the hub;
-6. keeps a backup of every file it changed, and prints the commands that undo the move.
+6. keeps a backup of every file it changed, and prints the commands that undo the move. The undo leaves new accounts
+   in place, because their homes can hold work by then.
 
 `--dry-run` prints each step and changes nothing. Active SSH grants end, as on any restart.
 
@@ -140,6 +172,13 @@ What the command does not do:
   prints the commands that stop and remove them.
 - **Root sessions.** Sessions that ran as root now run as the node account. Anything that needs root goes through
   `claude-rc sudo` with a phone approval.
+
+- **Project folders.** A new account cannot read root's files, and `/root` is closed to it. On aihub, the session
+  folders are under `/root` (`/root/claude/projects/...`, `/root/git/...`). The command lists every folder of an
+  existing session that the node account cannot read and write, and prints the commands that move it into the
+  account's home and change its owner. The owner runs them, because other programs can use the same folders.
+- **Claude's own data.** The sign-in, settings and transcripts in `/root/.claude` stay with root. Transcripts are
+  stored by folder path, so a session whose folder moves starts without its old history unless the owner copies it.
 
 What a single-user node gives up, as in step 2: managed SSH keys install only into the node account's own
 `authorized_keys` (no longer into root's or another account's), the node cannot check the sshd configuration
@@ -153,7 +192,7 @@ What a single-user node gives up, as in step 2: managed SSH keys install only in
 - `ssh/hub/SshService.ts`, `MaintenancePlanner.ts`, `ssh/node`: the maintenance route.
 - `config/`: `local_node`, `ssh.maintenance_node`.
 - `platform/linux`: the `hub split` command.
-- `deploy/install-binary.sh`: `--hub-only` with `--user`.
+- `deploy/install-binary.sh`: `--hub-only`, and `--create-user` for a hub and for a node.
 - Windows: no change. A Windows machine is never a hub.
 
 ## Footers and compatibility
@@ -165,7 +204,7 @@ breaking, with `MANUAL-UPDATE-HUB:` steps that run `hub split`.
 
 ## Hand test
 
-On aihub, after a backup: `hub split --dry-run`, then `hub split`. Then check:
+On aihub, after a backup: `hub split --dry-run`, then `hub split` with a new account. Then check:
 
 - login;
 - sessions on the aihub node and on the other nodes;
@@ -176,6 +215,4 @@ On aihub, after a backup: `hub split --dry-run`, then `hub split`. Then check:
 
 ## Open questions for the owner
 
-1. **The node account on aihub:** which account should aihub's sessions run as? Today they run as root.
-2. **Which rights does that account keep?** Docker or lxd group membership, or passwordless sudo for commands that
-   lead to root, would undo the gain, as found on kirhub on 2026-12-24.
+1. **The name of the new account on aihub.** The command takes any name, so this does not hold up the code.
