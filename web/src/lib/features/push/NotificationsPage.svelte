@@ -3,20 +3,18 @@
   import { inAppShell } from "../../shared/appshell";
   import NotifySwitch from "./NotifySwitch.svelte";
 
-  // Only an admin can register a device. The switch is not mounted for anyone else, so no push route is called.
+  // Any user can register a device. The role decides which messages the hub sends to it, and the text says which.
   let { canAdmin }: { canAdmin: boolean } = $props();
 </script>
 
 <h2 class="font-heading mb-3 text-lg font-bold">Notifications</h2>
-{#if canAdmin && inAppShell()}
+{#if inAppShell()}
   <!-- The app gets its notifications through its own channel, not through web push. -->
   <p class="text-sm text-muted-foreground">
     The app turns its notifications on and off on <a class="underline" href={resolve("/settings/phone-app")}>
       This phone
     </a>.
   </p>
-{:else if canAdmin}
-  <NotifySwitch />
 {:else}
-  <p class="text-sm text-muted-foreground">Only an admin can turn on notifications.</p>
+  <NotifySwitch {canAdmin} />
 {/if}

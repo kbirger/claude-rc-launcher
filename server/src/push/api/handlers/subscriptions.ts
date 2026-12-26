@@ -1,10 +1,10 @@
 import type { Context, Handler, MiddlewareHandler } from "hono";
 import type { User } from "../../../auth";
-import { logToken } from "../../../roles";
+import { isRole, logToken } from "../../../roles";
 import { HttpError } from "../../../shared/HttpError";
 import { isObject, readObject } from "../../../shared/requests";
 import { PushValidationError } from "../../PushService";
-import type { PushService, PushSubscriptionJson } from "../../PushService";
+import type { PushOwner, PushService, PushSubscriptionJson } from "../../PushService";
 
 /** What the router puts on the context for these handlers. */
 export interface PushVariables {
@@ -17,14 +17,26 @@ export interface PushVariables {
 
 type Route = Handler<{ Variables: PushVariables }>;
 
-const MAX_TEXT = 4096;
+// Any user can register devices, and a file of subscriptions that grows too big is ignored at the next start. These
+// limits keep the share of one user small. A real key has 87 or 22 characters, and a real endpoint a few hundred.
+const MAX_ENDPOINT = 2048;
+const MAX_KEY = 256;
+/** Printable ASCII without spaces, which is all that a URL and a base64url key need. */
+const PLAIN_TEXT = /^[\x21-\x7e]+$/;
 /** The methods that change nothing. They get no audit line. */
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-const field = (value: unknown, name: string): string => {
-  if (typeof value !== "string" || !value || value.length > MAX_TEXT) throw new HttpError(400, `${name} is required`);
+const field = (value: unknown, name: string, max: number): string => {
+  if (typeof value !== "string" || !value) throw new HttpError(400, `${name} is required`);
+  if (value.length > max || !PLAIN_TEXT.test(value)) throw new HttpError(400, `${name} is not valid`);
 
   return value;
+};
+
+/** The user of the request, with the role of this login. A login with no role acts as `read`, as in `enforceRoles`. */
+const ownerOf = (context: Context<{ Variables: PushVariables }>): PushOwner => {
+  const role = (context.get("user" as never) as User | undefined)?.role;
+  return { id: context.var.pushUser(context), role: isRole(role) ? role : "read" };
 };
 
 export const auditPushWrites: MiddlewareHandler<{ Variables: PushVariables }> = async (context, next) => {
@@ -43,12 +55,12 @@ export const subscribe: Route = async (context) => {
   const keys = body.keys;
   if (!isObject(keys)) throw new HttpError(400, "keys are required");
   const sub: PushSubscriptionJson = {
-    endpoint: field(body.endpoint, "endpoint"),
-    keys: { p256dh: field(keys.p256dh, "keys.p256dh"), auth: field(keys.auth, "keys.auth") },
+    endpoint: field(body.endpoint, "endpoint", MAX_ENDPOINT),
+    keys: { p256dh: field(keys.p256dh, "keys.p256dh", MAX_KEY), auth: field(keys.auth, "keys.auth", MAX_KEY) },
   };
 
   try {
-    await context.var.pushService.subscribe(context.var.pushUser(context), sub);
+    await context.var.pushService.subscribe(ownerOf(context), sub);
   } catch (error) {
     if (error instanceof PushValidationError) throw new HttpError(400, error.message);
     throw new HttpError(500, "the subscription could not be saved");
@@ -60,7 +72,7 @@ export const subscribe: Route = async (context) => {
 export const unsubscribe: Route = async (context) => {
   const body = await readObject(context);
   const { pushService, pushUser } = context.var;
-  const removed = await pushService.unsubscribe(pushUser(context), field(body.endpoint, "endpoint"));
+  const removed = await pushService.unsubscribe(pushUser(context), field(body.endpoint, "endpoint", MAX_ENDPOINT));
   if (!removed) throw new HttpError(404, "no such subscription");
 
   return context.body(null, 204);

@@ -865,9 +865,9 @@ SSH requests on a Windows node are built and have tests, but nobody tried them o
 
 ## Notifications
 
-If a session asks for SSH access, the hub sends a push message to each registered device. The message tells you that a request waits. You still approve on the Access requests page.
+If a session asks for SSH access, the hub sends a push message to each registered device of an admin. The message tells you that a request waits. You still approve on the Access requests page.
 
-- Only an admin can register a device. Turn on Notify this device on the Notifications page, under Settings in the menu. Read [Web UI](web-ui.md#notifications).
+- Only an admin gets the message. Other users can register a device too, but it gets no SSH messages. Turn on Notify this device on the Notifications page, under Settings in the menu. Read [Web UI](web-ui.md#notifications).
 - The message holds the target id, the instance name, the minutes and the reason. The reason is cut to 120 characters. If the instance has no name, the message shows the instance id.
 - A test grant sends no message.
 - On Android Chrome, the message has an Open button and a Deny button. Deny refuses the request. There is no Approve button, because the unlock needs a passkey or passphrase on the page.

@@ -17,6 +17,7 @@ import { sshApi } from "../ssh/api/hub";
 import type { LocalSsh } from "../ssh/api/local";
 import { UnlockParser } from "../ssh/api/UnlockParser";
 import { GrantStore } from "../ssh/hub/GrantStore";
+import type { Grant } from "../ssh/hub/GrantStore";
 import type { SshRunner } from "../ssh/hub/maintenance";
 import { MaintenancePlanner } from "../ssh/hub/MaintenancePlanner";
 import { closeMessage, createMaintenanceNotifier, createRequestNotifier } from "../ssh/hub/notify";
@@ -32,6 +33,7 @@ import { TargetLocks } from "../ssh/hub/TargetLocks";
 import { TargetStore } from "../ssh/TargetStore";
 import { audit } from "./audit";
 import type { HubDeps } from "./hub";
+import { pushToAdmins } from "./push";
 import { replaced } from "./replace";
 import { localSsh, withSigners } from "./sshnode";
 
@@ -90,20 +92,22 @@ export interface HubSsh {
   stop: () => void;
 }
 
-/** The pushes of the SSH service: a maintenance grant, and a request that waits for approval. */
+/** The pushes of the SSH service: a maintenance grant, a request that waits for approval, and the end of the wait. */
 function sshNotifiers(push: PushService, grants: GrantStore, lister: NodeInstanceLister) {
+  const send = pushToAdmins(push);
   const isPending = (grantId: string) => grants.get(grantId)?.state === "pending";
 
   return {
+    notifyClose: (grant: Grant) => void send(closeMessage(grant)),
     notifyMaintenance: createMaintenanceNotifier({
-      send: (message) => push.send(message),
+      send,
       isPending,
       onError: (text) => {
         audit(`push notify: maintenance send failed: ${logToken(text)}`);
       },
     }),
     notify: createRequestNotifier({
-      send: (message) => push.send(message),
+      send,
       isPending,
       listInstances: (nodeId) => lister.list(nodeId),
       onError: (text) => {
@@ -179,7 +183,6 @@ export function createHubSsh(wiring: ServiceWiring): HubSsh {
     runSsh: wiring.runSsh,
     hasSsh: () => Bun.which("ssh") !== null,
     localReady: () => localSsh.client !== undefined,
-    notifyClose: (grant) => void push.send(closeMessage(grant)),
     ...sshNotifiers(push, grants, lister),
   });
   hook.service = service;

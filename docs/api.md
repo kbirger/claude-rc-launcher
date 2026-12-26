@@ -341,11 +341,11 @@ A node serves these routes under `/api/sudo`, with bearer token authentication. 
 
 ## Push routes
 
-The push routes are under `/api/push` and `/cli/api/push`. They register a device for push notifications about SSH requests. If push is not built in, the hub has no push routes. All three routes need the `admin` role.
+The push routes are under `/api/push` and `/cli/api/push`. They register a device for push notifications. If push is not built in, the hub has no push routes. The role `read` is enough for all three routes. Only devices of admins get the messages about SSH and sudo requests.
 
 - `GET /key` answers 200 `{key}`. The `key` is the public VAPID key in base64url text. The browser needs it to subscribe.
-- `POST /subscribe` takes `{endpoint, keys: {p256dh, auth}}` and stores the subscription of the caller. The answer is 204.
-- A missing field gets 400. An `endpoint` that is not an `https` URL gets 400. A failed save gets 500. Each user can have at most 20 subscriptions.
+- `POST /subscribe` takes `{endpoint, keys: {p256dh, auth}}` and stores the subscription of the caller, with the role of the login. A repeated call for the same endpoint updates the role. The answer is 204.
+- A missing field gets 400. An `endpoint` that is not an `https` URL gets 400. An `endpoint` of more than 2048 characters or a key of more than 256 gets 400. A failed save gets 500. Each user can have at most 20 subscriptions.
 - `POST /unsubscribe` takes `{endpoint}`. The answer is 204. A subscription that does not exist gets 404.
 - Each write writes one audit line with the user and the path. The line has no endpoint and no key.
 
