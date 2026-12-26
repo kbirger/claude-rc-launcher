@@ -169,13 +169,17 @@ an account for the node that is not the account of the sessions, and a narrow ro
 ## Suggested direction
 
 1. Replace the standing agent with `claude-rc ssh run`, with grants that end with the run. This needs no root.
-2. Do not build the groups. Document that everything under one account is one trust zone.
-3. For separation, use different accounts, as part of issue 229.
+2. On a machine where the launcher has its own account, `claude-rc`, give each instance a group. The draft in
+   [PR 238](https://github.com/kbirger/claude-rc-launcher/pull/238) proposes that account, with a narrow root helper
+   that writes the units. The group is then one `Group=` line in the template of the helper. The helper picks the
+   number, never the caller.
+3. On a single-user node, build no groups. Document that everything under its account is one trust zone.
+4. Do not build a group for each run. Sessions of one instance stay one trust zone.
 
 ## Open questions
 
 1. The wrapper only, or also the standing agent for targets where convenience matters more?
 2. May a target allow a time window, or does each grant end with its run?
-3. Does the node share an account with its sessions on every machine, or does it get its own?
+3. Does the launcher get its own account on machines with more than one user, as the draft in PR 238 proposes?
 4. What ends a run when the wrapper is killed or a child stays in the background?
 5. How do the prompt limits of the spec (3 connection requests in 10 minutes) fit one approval for each run?
