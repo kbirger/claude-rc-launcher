@@ -85,6 +85,8 @@ export interface Config {
   namePrefix: string;
   /** Whether the node puts the `ssh-access` skill into the home of the users that its instances run as. */
   installSkill?: boolean;
+  /** Whether the node writes the ssh config of the targets for its account. `parseConfig` always sets it. */
+  installSshConfig?: boolean;
   userAuth?: UserAuthSettings; // hub
   node?: NodeConfig; // node
   hosts: HostConfig[]; // hub; [] otherwise

@@ -6,6 +6,11 @@ export interface TargetSummary {
   id: string;
   account: string;
   address: string;
+  /**
+   * What a login without a request needs: the port, the public key blob of the target and its pinned host key as a
+   * `<type> <base64>` line. Missing when the hub does not take requests from a connection.
+   */
+  connect?: { port: number; publicBlob: Uint8Array; hostKey: string };
 }
 
 export interface AccessResult {

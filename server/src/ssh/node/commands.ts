@@ -1,6 +1,7 @@
 import { asUser } from "../../shared/asuser";
 import type { IdentityFor } from "../../shared/asuser";
 import { HttpError } from "../../shared/HttpError";
+import { AGENT_VARIABLE } from "./clientconfig";
 import type { SshdReads } from "./ManagedKeyInstaller";
 import type { SshdDropin } from "./SshdDropin";
 import type { SshManagedOptions } from "./types";
@@ -9,15 +10,16 @@ import type { SshManagedOptions } from "./types";
 // sshd check before a managed install.
 // A test injects its own functions in their place.
 
-/** Runs a command with a time limit. A command that cannot start gives code 127. */
+/** Runs a command with a time limit. A command that cannot start gives code 127. `env` replaces the whole environment. */
 export async function runCommand(
   cmd: string[],
   timeoutMs: number,
+  env?: Record<string, string | undefined>,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   let child: ReturnType<typeof Bun.spawn>;
 
   try {
-    child = Bun.spawn(cmd, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    child = Bun.spawn(cmd, { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...(env ? { env } : {}) });
   } catch (error) {
     return { code: 127, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
   }
@@ -59,6 +61,22 @@ export async function probeDefault(config: string, targetId: string): Promise<{ 
     30_000,
   );
   return { code, stderr };
+}
+
+/**
+ * What `ssh` makes of a config file for a destination: `ssh -G` prints the options and opens no connection. `agent` is
+ * the value of CLAUDE_RC_SSH_AGENT. Without it the variable is not set, as in a shell outside a session.
+ */
+export function checkConfig(
+  file: string,
+  destination: string,
+  agent?: string,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const { [AGENT_VARIABLE]: _inherited, ...env } = process.env;
+  return runCommand(["ssh", "-F", file, "-G", destination], 10_000, {
+    ...env,
+    ...(agent === undefined ? {} : { [AGENT_VARIABLE]: agent }),
+  });
 }
 
 const SCRIPT_TIMEOUT_MS = 60_000;

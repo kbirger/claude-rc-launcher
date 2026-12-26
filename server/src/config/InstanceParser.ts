@@ -19,6 +19,7 @@ export type InstanceSettings = Pick<
   | "claudeRcArgs"
   | "namePrefix"
   | "installSkill"
+  | "installSshConfig"
 >;
 
 /**
@@ -44,7 +45,8 @@ export class InstanceParser {
     const servicePath = this.servicePath(serviceHome);
     const sshAuthSock = this.sshAuthSock();
     const namePrefix = this.table.str("name_prefix") ?? "";
-    const installSkill = this.table.bool("install_skill") ?? true;
+    const installSkill = this.onByDefault("install_skill");
+    const installSshConfig = this.onByDefault("install_ssh_config");
     this.table.finish();
 
     return {
@@ -60,7 +62,12 @@ export class InstanceParser {
       claudeRcArgs,
       namePrefix,
       installSkill,
+      installSshConfig,
     };
+  }
+
+  private onByDefault(key: string): boolean {
+    return this.table.bool(key) ?? true;
   }
 
   /** These keys describe a systemd unit. A node on another platform has none: an error stops a copied Linux config. */
