@@ -86,8 +86,18 @@ any code as `alice`. That gives no more than it already has, because it can star
 session runs any code. The ceiling is `run_as`. The helper never runs the binary as root through `node as`, even when
 `root` is in `run_as`: root sessions go only through `node unit`.
 
-The per-instance group that the issue 220 thread discusses would be a `Group=` line in the helper's unit template.
-This design leaves room for it and does not add it.
+**The per-instance SSH folder** (agreed with the issue 220 thread on 2026-12-26). A non-root launcher cannot chown
+a socket to the session account, so access comes from the group. `node sshdir <id> <account>` makes the folder owned
+by `claude-rc`, with the instance's group and mode `2750`. A socket that the launcher creates there inherits the
+group, and the launcher sets it to `660`. The session can enter the folder and connect, but cannot create, replace or
+delete anything in it. This works for the control socket and for the agent socket of either issue 220 design.
+
+**The instance's group.** Without a per-instance group, it is the account's primary group, and anyone else in that
+group gets access too. The issue 220 thread proposes a per-instance group: `Group=<number>` in the helper's unit
+template, with the account's normal group in `SupplementaryGroups=`, and `sshdir` using the same number. It keeps
+apart two instances under one account (the kernel then refuses connect and `/proc/<pid>/environ`, `root` and `mem`
+between them). The number comes from the helper's own reserved range, never from the caller, and stays outside the
+`/etc/subgid` ranges. This design leaves room for it and does not add it.
 
 ## Updates
 
