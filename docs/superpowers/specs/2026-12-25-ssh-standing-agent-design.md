@@ -1,6 +1,7 @@
 # SSH access that asks on the first connection
 
-Status: draft for the owner's review, rewritten on 2026-12-26 after a discussion with the owner. Tracks
+Status: approved by the owner on 2026-12-26. The plan is
+[2026-12-26-ssh-connect-access.md](../plans/2026-12-26-ssh-connect-access.md). Tracks
 [issue 220](https://github.com/kbirger/claude-rc-launcher/issues/220). Read with the
 [SSH delegation design](2026-11-23-ssh-delegation-design.md) and [the user guide](../../ssh-delegation.md). The
 options that were dropped, and why, are in [the idea doc](../ideas/2026-12-26-ssh-run-wrapper.md).
@@ -195,8 +196,9 @@ of this design. So:
   file when the variable has no value.
 - The `exec` text has no quotes inside it.
 
-The node writes the files at its start and after each `PUT /targets`. It works as the account, sets mode 600 (700 for
-the folder) and never follows a link. The first line of `config.claude-rc` says that changes are not kept.
+The node writes the files after each `PUT /targets`, which the hub also sends when the node comes online. It works as
+the account, sets mode 600 (700 for the folder) and never follows a link. The first line of `config.claude-rc` says that
+changes are not kept.
 
 The node adds the `Include` line when it is missing, and makes `~/.ssh/config` if there is none. It changes nothing
 else in that file. If `~/.ssh/config` is a link, for example into a dotfiles folder, the node does not write to it. It
@@ -239,9 +241,9 @@ The agent is a new class, `InstanceAgent`. It shares `agentproto.ts`, `FrameRead
 `AgentTransport` seam with `GrantAgent`, which stays for today's flow.
 
 **Units that exist.** Today the node writes the unit of an instance only at its creation and when a setting changes. So
-at its start, a Linux node now renders the units of its instances again and replaces those that differ, with one
-`daemon-reload`. It does not restart an instance. The instance gets the variable at its next restart, and until then its
-sessions use today's flow.
+at its start, a Linux node now looks at the units of the instances that have SSH requests on. It renders a unit again
+when the line of the agent is missing or differs, and then runs one `daemon-reload`. It does not restart an instance.
+The instance gets the variable at its next restart, and until then its sessions use today's flow.
 
 ## Decision 3: when the agent asks, and when a grant ends
 
@@ -309,6 +311,9 @@ takes and drops all others, so it needs the new ones and a check for the nested 
 
 - `ssh.request`: an optional `trigger: "connect"`. `minutes` and `reason` are then missing.
 - `ssh.sign`: an optional `binding` with `hostKey`, `sessionId` and `signature`, each in base64.
+
+`POST /sign-result`, from the hub to the node, gets `code: "grant-ended"` when the hub refuses because the grant is over.
+The agent then asks again (Decision 3).
 
 A new host key for a target now also ends the grants of the target and sends the targets to its nodes. Today it does
 neither, and the nodes would keep the old key in their files.
