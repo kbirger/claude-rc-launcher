@@ -131,7 +131,12 @@ Limits:
 
 - **It needs root to set the group.** A root node can do it. A single-user node, such as kirhub, needs a small helper
   that root installs.
-- **It does not stop a root session.** aihub runs its sessions as root today.
+- **It does not stop a root session, or a user who can become root.** aihub runs its sessions as root today. An account
+  with passwordless `sudo` for the wrong commands, or in the `docker` or `lxd` group, can become root. This is the case
+  for the account of kirhub today.
+- **The numbers must be outside the ranges in `/etc/subgid`.** A user can take each group number of its own range with
+  `newgidmap`, for rootless containers. Else a session cannot choose its group: that needs `CAP_SETGID`. By default,
+  `systemd-run --gid` needs admin authorization, and `systemd-run --user` has only the rights of the user.
 - **A session of the same user can still change files that the command reads**, such as the script or `~/.ssh/config`,
   and so run its own code inside the run.
 - **Files that the command makes** can get the group of the run. The normal group must stay as a second group, and the
