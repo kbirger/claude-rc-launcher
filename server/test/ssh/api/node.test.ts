@@ -1,5 +1,5 @@
-import type { MiddlewareHandler } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { MiddlewareHandler } from "hono";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,8 @@ import { unsupportedSshApi } from "../../../src/ssh/api/node";
 import { FrameReader } from "../../../src/ssh/FrameReader";
 import { GrantAgent } from "../../../src/ssh/node/GrantAgent";
 import { grantConfig, knownHostsLine } from "../../../src/ssh/node/grantconfig";
+import { GrantTable } from "../../../src/ssh/node/GrantTable";
+import { PendingSigns } from "../../../src/ssh/node/PendingSigns";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { HOST_KEY_RE } from "../../../src/ssh/TargetStore";
@@ -149,6 +151,13 @@ function linuxPlatform(options: Extra, folder = dir): LinuxGrantPlatform {
 /** The agents of the grants listen in the temp folder of the test. */
 const createAgent: SshNodeOptions["createAgent"] = (options) => new GrantAgent(options);
 
+/** The shared objects of the wiring, new for each router. */
+const parts = (signTimeoutMs?: number) => ({
+  broker,
+  grants: new GrantTable(),
+  signs: new PendingSigns(events, signTimeoutMs),
+});
+
 function build(): void {
   app = testNodeApp({
     sshUsable,
@@ -156,7 +165,7 @@ function build(): void {
     instances,
     auth,
     events: new NodeStreamState(events),
-    ssh: { dir, events, broker, signTimeoutMs: 300, grantPlatform: linuxPlatform(extra), createAgent, ...extra },
+    ssh: { dir, ...parts(300), signTimeoutMs: 300, grantPlatform: linuxPlatform(extra), createAgent, ...extra },
   });
 }
 
@@ -426,6 +435,42 @@ describe("ssh node routes", () => {
     );
   });
 
+  test("PUT /targets takes the fields for a login from a hub that takes requests of a connection", async () => {
+    const web = { id: "web1", account: "deploy", address: "10.0.0.5" };
+    const full = { ...web, port: 2222, publicKey: PUBLIC_KEY, hostKey: HOST_KEY };
+    const nas = { ...web, id: "nas" };
+    const put = (body: Record<string, unknown>) => call("PUT", "/targets", body);
+
+    expect((await put({ connectRequests: true, targets: [full, nas] })).status).toBe(204);
+    expect(broker.targets()).toEqual([{ ...web, connect: { port: 2222, publicBlob: BLOB, hostKey: HOST_KEY } }, nas]);
+
+    // An old hub does not say that it takes such requests.
+    expect((await put({ targets: [full] })).status).toBe(204);
+    expect(broker.targets()).toEqual([web]);
+    expect((await put({ connectRequests: true, targets: [{ ...full, hostKey: undefined }] })).status).toBe(204);
+    expect(broker.targets()).toEqual([web]);
+
+    for (const bad of [{ port: 0 }, { publicKey: "AAAA" }, { hostKey: "two\nlines" }])
+      expect((await put({ connectRequests: true, targets: [{ ...full, ...bad }] })).status).toBe(400);
+  });
+
+  test("POST /grants for a connection answers {} and lets the login go on, with no folder", async () => {
+    const login = broker.connect({ instanceId: "inst1", targetId: "web1" });
+    const { requestId } = seen.find((event) => event.type === "ssh.request") as { requestId: string };
+    const response = await call("POST", "/grants", grantBody({ requestId, trigger: "connect" }));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({});
+    await login;
+    expect(await exists(join(dir, "inst1"))).toBe(false);
+    expect((await call("POST", "/grants/g1/probe", {})).status).toBe(409);
+    expect((await call("DELETE", "/grants/g1")).status).toBe(204);
+  });
+
+  test("POST /grants with a trigger that the node does not know gives 400", async () => {
+    expect((await call("POST", "/grants", grantBody({ trigger: "timer" }))).status).toBe(400);
+  });
+
   test("POST /grants/:id/probe returns the exit code and the stderr of the probe", async () => {
     const { config } = await createGrant();
     const response = await call("POST", "/grants/g1/probe", {});
@@ -505,7 +550,7 @@ describe("ssh node routes: validation", () => {
       cfg,
       instances,
       auth,
-      ssh: { dir: longDir, events, broker, grantPlatform: linuxPlatform({}, longDir), createAgent },
+      ssh: { dir: longDir, ...parts(), grantPlatform: linuxPlatform({}, longDir), createAgent },
     });
     const refused = await call("POST", "/grants", grantBody());
     expect(refused.status).toBe(400);
@@ -572,7 +617,7 @@ describe("ssh node routes: validation", () => {
 
 describe("sshNodeApi alone", () => {
   test("the router is usable without testNodeApp", async () => {
-    const router = sshGrantRouter({ dir, events, broker, grantPlatform: linuxPlatform({}), createAgent });
+    const router = sshGrantRouter({ dir, ...parts(), grantPlatform: linuxPlatform({}), createAgent });
     const response = await router.request("/status");
     expect(response.status).toBe(200);
   });

@@ -1,7 +1,7 @@
 import type { IdentityFor } from "../../shared/asuser";
 import { HostPlatform } from "../../shared/HostPlatform";
 import type { UserDirectory } from "../../shared/users";
-import { SshBroker, accountRunAs, dropinSshdReads, serialSync, withSync } from "../../ssh";
+import { GrantTable, PendingSigns, SshBroker, accountRunAs, dropinSshdReads, serialSync, withSync } from "../../ssh";
 import type {
   GrantAgentFactory,
   NodeSsh,
@@ -51,6 +51,8 @@ export interface LinuxSshParts {
 export class LinuxNodeSsh {
   private readonly identityOf: IdentityFor;
   private readonly broker: SshBroker;
+  private readonly grants = new GrantTable();
+  private readonly signs: PendingSigns;
   private readonly sudoBroker: SudoBroker;
   private readonly skills: SkillScheduler;
   private readonly controls: LinuxSshControls;
@@ -66,6 +68,7 @@ export class LinuxNodeSsh {
     const { dir, users, isRoot, log, sshd, deploySkill, skillText } = parts;
     this.identityOf = accountIdentity(cfg, users, isRoot, () => process.getuid?.());
     this.broker = new SshBroker({ events });
+    this.signs = new PendingSigns(events);
     this.sudoBroker = new SudoBroker({ events });
     this.skills = new SkillScheduler({ cfg, log, identityOf: this.identityOf, deploySkill, skillText });
     this.controls = new LinuxSshControls({
@@ -115,8 +118,9 @@ export class LinuxNodeSsh {
 
     return {
       dir,
-      events: this.options.events,
       broker: this.broker,
+      grants: this.grants,
+      signs: this.signs,
       ...chown,
       grantPlatform: new LinuxGrantPlatform({ dir, resolveUser: (id) => this.controls.owners.get(id), ...chown }),
       createAgent: this.parts.createAgent,
