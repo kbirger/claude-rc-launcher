@@ -25,7 +25,12 @@ interface FakeOptions {
 async function setup(options: FakeOptions = {}) {
   const { keys } = await vaultKeys(passphrase(GOOD));
   const targets = new TargetStore();
-  const grants = new GrantStore({ audit: () => {}, onEnd: () => {} });
+  // The state of the target at the moment that a grant of it ends.
+  const endedAt: (string | undefined)[] = [];
+  const grants = new GrantStore({
+    audit: () => {},
+    onEnd: ({ targetId }) => endedAt.push(targets.get(targetId)?.state),
+  });
   const authorized: (string[] | undefined)[] = [];
   const requested: unknown[] = [];
   const pushed: string[] = [];
@@ -62,7 +67,7 @@ async function setup(options: FakeOptions = {}) {
   });
   await targets.setNodeAccess("node1", { enabled: true, sourceAddress: "10.0.0.1" });
   await targets.setNodeAccess("node2", { enabled: true, sourceAddress: "10.0.0.2" });
-  return { keys, targets, grants, domain, authorized, requested, lines, pushed };
+  return { keys, targets, grants, domain, authorized, requested, lines, pushed, endedAt };
 }
 
 async function refusal(work: Promise<unknown>): Promise<Error> {
@@ -236,6 +241,16 @@ describe("SshTargetService.changeTarget", () => {
     await targets.add({ ...external, id: "t1", port: 22 });
     const error = await refusal(domain.changeTarget("t1", { state: "disabled", by: "ann" }));
     expect(statusOf(error)).toBe(409);
+  });
+});
+
+describe("SshTargetService disable", () => {
+  test("the target refuses new requests before its grants end, because a login then asks again at once", async () => {
+    const { domain, targets, grants, endedAt } = await setup();
+    await targets.add({ ...external, id: "t1", port: 22 });
+    grants.request({ nodeId: "node1", instanceId: "i1", targetId: "t1", trigger: "connect" });
+    await domain.changeTarget("t1", { state: "disabled", by: "ann" });
+    expect(endedAt).toEqual(["disabled"]);
   });
 });
 

@@ -16,7 +16,7 @@ interface OpenSockets {
   control: SshControlLike;
   allow: Allow;
   /** Missing without SSH requests, for another account than that of the node, and when it could not start. */
-  agent?: InstanceAgentLike;
+  agent?: InstanceAgentLike | undefined;
 }
 
 /** The kinds of request that an instance may send over its control socket. */
@@ -150,7 +150,9 @@ export class LinuxSshControls {
 
   private async openMissing(wanted: Map<string, Allow>): Promise<void> {
     for (const [id, allow] of wanted) {
-      if (!this.controls.has(id)) await this.open(id, allow);
+      const current = this.controls.get(id);
+      if (current) await this.ensureAgent(id, current);
+      else await this.open(id, allow);
     }
   }
 
@@ -172,8 +174,14 @@ export class LinuxSshControls {
     }
 
     // The start of the control socket made the folder of the instance.
-    const agent = allow.ssh ? await this.openAgent(id) : undefined;
-    this.controls.set(id, { control, allow, ...(agent ? { agent } : {}) });
+    const sockets: OpenSockets = { control, allow };
+    this.controls.set(id, sockets);
+    await this.ensureAgent(id, sockets);
+  }
+
+  /** Starts the agent of an instance with SSH requests when it has none, also after an earlier start that failed. */
+  private async ensureAgent(id: string, sockets: OpenSockets): Promise<void> {
+    if (sockets.allow.ssh && !sockets.agent) sockets.agent = await this.openAgent(id);
   }
 
   /** Starts the SSH agent of an instance of the account of the node. A failure is one line: the control socket stays. */

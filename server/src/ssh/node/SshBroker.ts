@@ -38,6 +38,8 @@ interface WaitingRequest extends AccessPair {
   access?: Waiter<AccessResult>;
   /** The logins that wait for the same access. */
   logins: Waiter<void>[];
+  /** False after a reset: the hub may have forgotten the request, so a new login must not wait for it. */
+  joinable: boolean;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -83,7 +85,7 @@ export class SshBroker {
     return new Promise<void>((resolve, reject) => {
       const login = { resolve, reject };
       const known = [...this.waiting.values()].find(
-        (entry) => entry.instanceId === instanceId && entry.targetId === targetId,
+        (entry) => entry.joinable && entry.instanceId === instanceId && entry.targetId === targetId,
       );
 
       if (known) {
@@ -130,10 +132,14 @@ export class SshBroker {
     if (request) rejectAll(request, reason);
   }
 
-  /** Fails every login that waits. A request of the node CLI keeps waiting: the hub still has it. */
+  /**
+   * Fails every login that waits. A request of the node CLI keeps waiting, because the hub can still have it. No later
+   * login joins it: after a restart, the hub does not know it, and the login would wait for a prompt that never comes.
+   */
   failConnects(reason: string): void {
     for (const [requestId, request] of this.waiting) {
       const logins = request.logins.splice(0);
+      request.joinable = false;
       if (!request.access) this.take(requestId);
       rejectAll({ logins }, reason);
     }
@@ -149,13 +155,13 @@ export class SshBroker {
   }
 
   /** Keeps a request until its answer or its time limit. Returns its new id. */
-  private wait(request: Omit<WaitingRequest, "timer">): string {
+  private wait(request: Omit<WaitingRequest, "timer" | "joinable">): string {
     const requestId = crypto.randomUUID();
     // Raw timer: a one-shot time limit of this request, cleared when the request ends. No poll, so no stop().
     const timer = setTimeout(() => {
       this.reject(requestId, "no answer from the hub");
     }, this.requestTimeoutMs);
-    this.waiting.set(requestId, { ...request, timer });
+    this.waiting.set(requestId, { ...request, joinable: true, timer });
     return requestId;
   }
 

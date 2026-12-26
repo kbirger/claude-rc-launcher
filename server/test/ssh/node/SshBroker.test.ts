@@ -99,6 +99,18 @@ describe("SshBroker.connect", () => {
     broker.activate(seen[0].requestId, ACCESS);
     expect(await explicit).toEqual(ACCESS);
   });
+
+  test("after a reset, a login makes its own request and does not join an explicit one", async () => {
+    const explicit = broker.request(PAIR);
+    broker.failConnects("the node was reset");
+    const logins = [broker.connect(PAIR), broker.connect(PAIR)];
+
+    expect(seen).toHaveLength(2);
+    expect(broker.activateConnect(seen[1].requestId)).toBe(true);
+    await Promise.all(logins);
+    broker.activate(seen[0].requestId, ACCESS);
+    expect(await explicit).toEqual(ACCESS);
+  });
 });
 
 describe("SshBroker.setTargets", () => {

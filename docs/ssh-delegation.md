@@ -403,7 +403,11 @@ To turn this off, set `install_ssh_config = false` in the `[instance]` table of 
 
 A block also covers the account and the address of a target, for example `ssh admin@192.168.1.1`. So a Git remote or a script that names the address works too.
 
-This changes logins that worked before. If a session logs in to `<account>@<address>` of a target with a key of its own today, the same command now asks for your approval. Another account on the same address does not match. An address without an account matches only if the local account has the same name as the account of the target.
+This changes logins that worked before. If a session logs in to `<account>@<address>` of a target with a key of its own today, the same command now asks for your approval.
+
+This does not lock out a key that the session already has. If the ssh config of the account names an own key with `IdentityFile` for all hosts or for this address, `ssh` tries that key after a deny. If the target accepts it, the login works without your approval. `ssh` has no setting that prevents this. To close the gap, remove the public key of that own key from the target.
+
+Another account on the same address does not match. An address without an account matches only if the local account has the same name as the account of the target.
 
 A target works by its name only in these cases. The node logs one line for each:
 

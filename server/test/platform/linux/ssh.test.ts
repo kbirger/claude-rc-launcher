@@ -884,6 +884,28 @@ describe("the agents of the instances and the ssh config", () => {
     await ssh.stop();
   });
 
+  test("an agent that could not start gets another try at the next sync, and only then", async () => {
+    let starts = 0;
+    const { ssh } = build(
+      [instance(ID1, true, "root")],
+      {},
+      {
+        ...asRoot,
+        createInstanceAgent: () => ({
+          start: () => (++starts === 1 ? Promise.reject(new Error("no socket")) : Promise.resolve("agent.sock")),
+          stop: () => Promise.resolve(),
+        }),
+      },
+    );
+    await ssh.start();
+    expect(starts).toBe(1);
+    await ssh.instances.update?.(ID1, { sshRequests: true });
+    expect(starts).toBe(2);
+    await ssh.instances.update?.(ID1, { sshRequests: true });
+    expect(starts).toBe(2);
+    await ssh.stop();
+  });
+
   /** Config files that only record. `gate` holds each write. */
   function recorder(gate: Promise<void> = Promise.resolve()) {
     const made: string[] = [];

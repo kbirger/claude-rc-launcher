@@ -316,8 +316,9 @@ export class SshTargetService {
   }
 
   private async changeState(target: Target, state: TargetState): Promise<void> {
-    if (state === "disabled") this.endGrantsOf(target.id);
     await this.deps.targets.setState(target.id, state);
+    // After the write: a login that loses its grant asks again at once, and the hub must refuse it by then.
+    if (state === "disabled") this.endGrantsOf(target.id);
   }
 
   /**

@@ -374,6 +374,11 @@ What gets weaker:
 - A session can cause prompts by accident, for example with a loop that runs `ssh` again after a deny.
 - The node changes `~/.ssh/config` of the account by one line.
 
+**A key of the session itself stays usable.** `IdentityFile` values add up over all blocks of an ssh config, and no
+option resets the list. So when `~/.ssh/config` names a key for `Host *` or for the address of a target, and the target
+accepts this key, `ssh` tries it after a deny and the login works. This is no way around the hub: the session has this
+key and can use it with `ssh -F /dev/null` too. The guide says to remove such a key from the target.
+
 ## What was tested
 
 On 2026-12-26, with OpenSSH 9.6p1 on Linux, a real `sshd` and a stand-in agent that held the key itself:
