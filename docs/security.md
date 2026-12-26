@@ -41,7 +41,8 @@ The consequences:
 - Anyone who holds the hub private key can forge proofs for every node that trusts the key. This stays true until you replace the `hub_key` row on each node. Read [Rotating the hub key](multi-host.md#rotating-the-hub-key).
 - Such a forger can claim to be any person, so the run-as list of a person does not limit it. The ceiling of each node, `instance.allowed_run_as`, still does: a node whose ceiling leaves out `root` starts no root session for anyone.
 - A [single-user node](install.md#single-user-node) runs as one ordinary account. A forger, a bug in the node or a compromised session gets that account on that node, not root. Its sessions run as the node's own account, so they can read the node's TLS key and config and change its binary. That gives no reach beyond the account and the node's own entry on the hub, which already treats what a node sends as the node's word. Sudo approval still runs one approved command as root, as on any node.
-- The hub must not run in user scope: its sessions would read `hub-key.pem` and could then sign requests to every node.
+- A hub with sessions must not run in user scope: its sessions would read `hub-key.pem` and could then sign requests to every node.
+- A hub without sessions can run in an account of its own. Then no session shares an account with the hub key, and a bug in the hub gives that account, not root. Someone who takes over the hub can still send signed requests to every node, within the ceiling of each node. Read [Hub in its own account](install.md#hub-in-its-own-account).
 
 A shared secret is the weaker second method for a node. It is long-lived and symmetric, with no revocation and no audit. Use one secret for each node.
 
@@ -112,12 +113,12 @@ A maintenance grant is a grant that runs one action with the provisioner key. Th
 - It needs a new unlock, from an `admin`. A stolen login cannot approve it.
 - It lasts 1 minute and ends after its one run. The hub caps the signatures of the grant to the planned runs.
 - A session can never create one, and it never opens the main key.
-- It runs through the node `local`. The provisioner line allows the source address of `local` only.
+- It runs through one host, the maintenance node: `local`, or the node that `ssh.maintenance_node` names. The provisioner line allows the source address of that host only.
 - The approval sheet names the target, the action and the change before you unlock.
 - Each step writes an audit line that starts with `audit ssh maintenance`. No line holds a key, a signature, an unlock or the full output of the script.
 - The push message holds the target id and a short text. It holds no address and no key.
 
-A thief with the provisioner key and the source address of `local` can do these things:
+A thief with the provisioner key and the source address of the maintenance node can do these things:
 
 - Switch the main line on and off. Off is a denial of service. On puts back a line that you approved earlier.
 - Change the `from=` list of the main line with `sources <list>`. The list holds up to 200 exact addresses or host names. The thief chooses them, so the thief can let the main key in from an address that the thief controls. The thief still needs the main private key to log in.
@@ -127,7 +128,7 @@ It cannot add a key, read a file, open a terminal or forward a port. The flags `
 
 The provisioner takes exact addresses and host names only. It refuses the wildcards `*` and `?` and a CIDR range. This rule is stricter than the rule for the main line, which allows patterns. So a target with a provisioner needs exact source addresses on all of its nodes. Else the hub refuses the install and each maintenance request with 409.
 
-A root session on the host of the hub can use the socket of a maintenance grant for its one minute. This is the known limit of the host `local`. The session can then run any of the five commands. The short window and the audit lines limit the harm.
+A root session on the host of the hub can use the socket of a maintenance grant for its one minute. This is the known limit of the host `local`. The session can then run any of the five commands. The short window and the audit lines limit the harm. The same holds for each session on a single-user node that is the maintenance node: the sessions share the account of the node, so they do not need root for it. The cap on the signatures still holds.
 
 A bug in the script can expose the account, because the script runs as the account. These parts carry the risk:
 
