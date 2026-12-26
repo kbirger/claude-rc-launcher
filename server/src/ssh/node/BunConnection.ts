@@ -1,5 +1,5 @@
 import type { Socket } from "bun";
-import type { RawConnection } from "./GrantAgent";
+import type { RawConnection } from "./agenttransport";
 
 /** A Bun socket with a queue for the bytes that the socket did not take. */
 export class BunConnection implements RawConnection {
