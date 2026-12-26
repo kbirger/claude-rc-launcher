@@ -193,6 +193,38 @@ describe.skipIf(process.platform === "win32")("install-binary.sh --service --nod
     expect(run(["--service", "--node", bin], env).out).toContain("Not enabling");
   });
 
+  test("each line that still has a placeholder is listed with its number, and comments are not", () => {
+    const { bin, env } = setup();
+    run(["--service", "--node", bin], env);
+    const lines = [
+      "# public_key = replace-with-comment",
+      'host = "10.0.0.9" # was old.example.com',
+      '  names = ["a#b", "pi.example.com"]   # the names',
+      "[[node_auth.hub_key]]",
+      "public_key = 'replace-with-the-hub-public-key'",
+    ];
+    writeFileSync(path.join(env.CONFIG_DIR, "config.toml"), lines.join("\n") + "\n");
+    const listed = run(["--service", "--node", bin], env)
+      .out.split("\n")
+      .filter((line) => /^ +line \d/.test(line));
+    expect(listed).toEqual([
+      '      line 3: names = ["a#b", "pi.example.com"]',
+      "      line 5: public_key = 'replace-with-the-hub-public-key'",
+    ]);
+  });
+
+  test("a placeholder only in a comment after a value does not block enabling", () => {
+    const { bin, env } = setup();
+    run(["--service", "--node", bin], env);
+    const lines = [
+      'mode = "node" # was old.example.com',
+      "[[node_auth.secret]]",
+      `sha256 = "${"a".repeat(64)}" # replace-with-x`,
+    ];
+    writeFileSync(path.join(env.CONFIG_DIR, "config.toml"), lines.join("\n") + "\n");
+    expect(run(["--service", "--node", bin], env).out).not.toContain("Not enabling");
+  });
+
   test("a node file with a hub_key row lets it proceed; only node_auth.oidc does not", () => {
     const { bin, env } = setup();
     run(["--service", "--node", bin], env);

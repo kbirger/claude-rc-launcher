@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { onError } from "../../../src/app";
 import { pushApi } from "../../../src/push/api/subscriptions";
 import { PushValidationError } from "../../../src/push/PushService";
-import type { PushService, PushSubscriptionJson } from "../../../src/push/PushService";
+import type { PushOwner, PushService, PushSubscriptionJson } from "../../../src/push/PushService";
 import { requiredRole } from "../../../src/roles";
 
 const good = (endpoint = "https://push.example.com/a"): PushSubscriptionJson => ({
@@ -14,15 +14,17 @@ const good = (endpoint = "https://push.example.com/a"): PushSubscriptionJson => 
 
 function setup() {
   const stored: [string, PushSubscriptionJson][] = [];
+  const owners: PushOwner[] = [];
   const failure: { error?: Error } = {};
   const lines: string[] = [];
   const push = {
     publicKey: () => Promise.resolve("PUBKEY"),
-    subscribe: (user: string, sub: PushSubscriptionJson) => {
+    subscribe: (owner: PushOwner, sub: PushSubscriptionJson) => {
       if (failure.error) return Promise.reject(failure.error);
       if (!sub.endpoint.startsWith("https:"))
         return Promise.reject(new PushValidationError("the push endpoint must use https"));
-      stored.push([user, sub]);
+      stored.push([owner.id, sub]);
+      owners.push(owner);
       return Promise.resolve();
     },
     unsubscribe: (user: string, endpoint: string) =>
@@ -30,7 +32,10 @@ function setup() {
   } as unknown as PushService;
 
   const as: MiddlewareHandler = async (context, next) => {
-    context.set("user" as never, { username: context.req.header("x-user") ?? "ann", role: "admin" } as never);
+    // An empty header is a login with no role.
+    const role = context.req.header("x-role");
+    const user = { username: context.req.header("x-user") ?? "ann", ...(role ? { role } : {}) };
+    context.set("user" as never, user as never);
     await next();
   };
 
@@ -45,13 +50,13 @@ function setup() {
     }),
   );
   app.onError(onError);
-  const call = (method: string, path: string, body?: unknown, user = "ann") =>
+  const call = (method: string, path: string, body?: unknown, ...[user = "ann", role = "admin"]: string[]) =>
     app.request(`/push${path}`, {
       method,
-      headers: { "content-type": "application/json", "x-user": user },
+      headers: { "content-type": "application/json", "x-user": user, "x-role": role },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  return { call, stored, lines, failure };
+  return { call, stored, owners, lines, failure };
 }
 
 describe("push api", () => {
@@ -98,9 +103,28 @@ describe("push api", () => {
     expect((await call("POST", "/unsubscribe", {})).status).toBe(400);
   });
 
-  test("the roles table needs admin for all three routes", () => {
-    expect(requiredRole("GET", "/push/key")).toBe("admin");
-    expect(requiredRole("POST", "/push/subscribe")).toBe("admin");
-    expect(requiredRole("POST", "/push/unsubscribe")).toBe("admin");
+  test("POST /subscribe stores the role of the login, and read for a login without one", async () => {
+    const { call, owners } = setup();
+    await call("POST", "/subscribe", good(), "ann", "write");
+    await call("POST", "/subscribe", good(), "bob", "");
+    expect(owners).toEqual([
+      { id: "ann", role: "write" },
+      { id: "bob", role: "read" },
+    ]);
+  });
+
+  test("POST /subscribe answers 400 for a field that is too long or not plain text", async () => {
+    const { call, stored } = setup();
+    const long = good(`https://push.example.com/${"a".repeat(2048)}`);
+    const longKey = { ...good(), keys: { p256dh: "p".repeat(257), auth: "a" } };
+    const control = { ...good(), keys: { p256dh: "p", auth: "a\u0000" } };
+    for (const body of [long, longKey, control]) expect((await call("POST", "/subscribe", body)).status).toBe(400);
+    expect(stored).toEqual([]);
+  });
+
+  test("the roles table lets every user use all three routes", () => {
+    expect(requiredRole("GET", "/push/key")).toBe("read");
+    expect(requiredRole("POST", "/push/subscribe")).toBe("read");
+    expect(requiredRole("POST", "/push/unsubscribe")).toBe("read");
   });
 });

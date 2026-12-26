@@ -114,7 +114,7 @@ export const createPushSubscriptionModel = (api: PushApi = { getKey, subscribe, 
 export type PushRepair = "off" | "repaired" | "blocked" | "failed";
 
 /**
- * Runs once when the app starts, for an admin. When the choice of this device is on, it registers the subscription
+ * Runs once when the app starts, for a signed-in user. When the choice of this device is on, it registers the subscription
  * with the hub again, or makes a new one. It never asks for permission and never turns notifications on by itself.
  */
 export async function repairPush(api: PushApi = { getKey, subscribe, unsubscribe }): Promise<PushRepair> {

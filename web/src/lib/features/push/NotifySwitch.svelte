@@ -4,8 +4,10 @@
   import { onMount } from "svelte";
   import { createPushSubscriptionModel } from "./subscription.svelte";
 
-  // A switch that makes this browser receive a push notification for each request. It says so when the browser
-  // cannot do push. The subscription model holds the state and the permission flow.
+  // A switch that makes this browser receive the push notifications for the role of the user. It says so when the
+  // browser cannot do push. The subscription model holds the state and the permission flow.
+  let { canAdmin }: { canAdmin: boolean } = $props();
+
   const model = createPushSubscriptionModel();
 
   onMount(() => void model.sync());
@@ -20,7 +22,11 @@
       <Switch bind:checked={() => model.on, (want) => void model.change(want)} disabled={model.busy} />
     </Label>
     <p class="text-sm text-muted-foreground">
-      Get a notification on this device when a node asks for SSH or sudo access.
+      {#if canAdmin}
+        Get a notification on this device when a node asks for SSH or sudo access.
+      {:else}
+        Get the notifications for your role on this device. There are none yet: only admins get SSH and sudo requests.
+      {/if}
     </p>
     {#if model.denied}
       <p class="text-sm text-muted-foreground">

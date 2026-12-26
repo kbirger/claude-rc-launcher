@@ -103,7 +103,7 @@ and the hub signs each request with the user and the role that it acts for. The 
 
 | Role | Can do |
 |---|---|
-| `read` | See instances, logs, files, the event stream, and update status |
+| `read` | See instances, logs, files, the event stream, and update status. Also register a device for notifications |
 | `write` | Everything in `read`. Also create, stop, pause, resume and restart instances, change their settings, make folders, clone repositories, list GitHub repositories, change permission rules, start a session in the background, stop a session, rename a node, and list SSH status, targets and grants |
 | `admin` | Everything in `write`. Also register and remove nodes, run updates, start a GitHub login on a host, start an instance or a folder as another user or as root, and manage SSH delegation |
 

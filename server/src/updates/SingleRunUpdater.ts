@@ -1,3 +1,4 @@
+import type { Part } from "../shared/Lifecycle";
 import { RELEASE_TAG_RE } from "./release";
 import { UpdateRefused } from "./updater";
 import type { UpdateHooks, Updater, UpdateReport } from "./updater";
@@ -6,6 +7,7 @@ import { UpdateReporter } from "./UpdateReporter";
 /** The parts of an update that differ by platform. */
 export interface SingleRunUpdaterOptions {
   hooks?: UpdateHooks;
+  background?: Part | undefined;
   /** Throws UpdateRefused when this process is not the installed service. */
   refuseUnlessInstalled(): void;
   /** Does one update. */
@@ -17,10 +19,12 @@ export interface SingleRunUpdaterOptions {
  * the hooks as a failed step, and thrown again.
  */
 export class SingleRunUpdater implements Updater {
+  readonly background: Part | undefined;
   private readonly reporter: UpdateReporter;
   private busy = false;
 
   constructor(private readonly options: SingleRunUpdaterOptions) {
+    this.background = options.background;
     this.reporter = new UpdateReporter(options.hooks ?? {});
   }
 

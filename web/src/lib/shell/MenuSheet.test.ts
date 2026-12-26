@@ -57,12 +57,12 @@ function openSettings(role: "read" | "write" | "admin") {
   return [...document.querySelectorAll("nav[aria-label=Menu] a")].map((link) => link.textContent!.trim());
 }
 
-test("a write or read user sees Appearance only under Settings", () => {
+test("a write or read user sees Appearance and Notifications under Settings, and no admin page", () => {
   for (const role of ["write", "read"] as const) {
     const labels = openSettings(role);
     expect(labels).toContain("Appearance");
+    expect(labels).toContain("Notifications");
     expect(labels).not.toContain("SSH access");
-    expect(labels).not.toContain("Notifications");
     for (const close of open.splice(0)) close();
     document.body.innerHTML = "";
   }

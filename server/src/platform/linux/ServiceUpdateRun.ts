@@ -13,6 +13,7 @@ import {
 import type { ClientResult, ComponentResult, UpdateReport, UpdateReporter } from "../../updates";
 import { applyBlueprint, fetchBlueprint } from "./authentikupdate";
 import type { Blueprint, BlueprintIo } from "./authentikupdate";
+import type { BlueprintRecheck } from "./BlueprintRecheck";
 import { clientsOf } from "./clientsearch";
 import { ClientUpdate } from "./ClientUpdate";
 import { fetchHelper, installHelper } from "./elevateupdate";
@@ -60,6 +61,8 @@ export class ServiceUpdateRun {
     private readonly env: UpdateEnv,
     private readonly reporter: UpdateReporter,
     private readonly release: string | undefined,
+    /** The later checks of authentik. Missing on a machine without the authentik settings. */
+    private readonly recheck?: BlueprintRecheck,
   ) {
     this.from = env.version;
     this.started = env.blueprintIo?.now() ?? Date.now();
@@ -216,6 +219,8 @@ export class ServiceUpdateRun {
   private async applyAuthentikBlueprint(): Promise<void> {
     const settings = this.env.authentik;
     if (!settings) return;
+    // This read-back takes the place of the checks that the update before left behind.
+    this.recheck?.cancel();
     this.reporter.step({ step: "applying-authentik" });
 
     try {
@@ -236,7 +241,11 @@ export class ServiceUpdateRun {
     }
 
     const limit = readBackLimit(io.now() - this.started);
-    return applyBlueprint(io, settings, this.blueprint, { log: this.logLine, limitMs: limit });
+    return applyBlueprint(io, settings, this.blueprint, {
+      log: this.logLine,
+      limitMs: limit,
+      checkLater: (file) => this.recheck?.begin(file),
+    });
   }
 
   /** The report of a run that has nothing to do for the service, or undefined when the service must be replaced. */

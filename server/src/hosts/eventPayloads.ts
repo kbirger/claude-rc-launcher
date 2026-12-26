@@ -111,7 +111,7 @@ const FIELD_CHECKS: Record<FieldKind, (value: unknown) => boolean> = {
   "number?": (value) => value === undefined || (typeof value === "number" && Number.isFinite(value)),
 };
 
-/** The `ssh.` and `sudo.` events that a hub takes from a node, with the fields of each. A `?` marks an optional field. */
+/** The `ssh.`, `sudo.` and `authentik.` events that a hub takes from a node, with the fields of each. A `?` marks an optional field. */
 const HOST_EVENT_FIELDS = {
   "ssh.request": { requestId: "text", instanceId: "text", targetId: "text", minutes: "number?", reason: "text?" },
   "ssh.sign": { signId: "text", grantId: "text", keyBlob: "text", data: "text", flags: "number" },
@@ -119,18 +119,19 @@ const HOST_EVENT_FIELDS = {
   "sudo.request": { requestId: "text", instanceId: "text", nonce: "text", reason: "text?" },
   "sudo.instance-off": { instanceId: "text" },
   "sudo.cancel": { requestId: "text" },
+  "authentik.check": { id: "text", error: "text?" },
 } as const satisfies Partial<Record<NodeTopicName, Record<string, FieldKind>>>;
 
 type HostEventName = keyof typeof HOST_EVENT_FIELDS;
 
-/** One checked `ssh.` or `sudo.` event of a node: its name and a copy of its known fields. */
+/** One checked `ssh.`, `sudo.` or `authentik.` event of a node: its name and a copy of its known fields. */
 export type HostEventMessage = { [Name in HostEventName]: { name: Name; value: NodeTopics[Name] } }[HostEventName];
 
 const isHostEventName = (name: string): name is HostEventName =>
   Object.prototype.hasOwnProperty.call(HOST_EVENT_FIELDS, name);
 
 /**
- * An `ssh.` or `sudo.` event of a node, checked and copied: the data of a node is not trusted. An unknown name, a
+ * An `ssh.`, `sudo.` or `authentik.` event of a node, checked and copied: the data of a node is not trusted. An unknown name, a
  * missing field or a field of the wrong type gives `undefined`.
  */
 export function asHostEvent(name: string, record: Record<string, unknown>): HostEventMessage | undefined {

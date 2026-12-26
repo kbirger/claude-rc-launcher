@@ -11,6 +11,7 @@ import { SudoChangeService } from "../sudo/hub/SudoChangeService";
 import { SudoDeviceStore } from "../sudo/hub/SudoDeviceStore";
 import { SudoService } from "../sudo/hub/SudoService";
 import { audit } from "./audit";
+import { pushToAdmins } from "./push";
 import { sshHostClient } from "./ssh";
 import type { ServiceWiring } from "./ssh";
 
@@ -84,7 +85,7 @@ export function createHubSudo(wiring: ServiceWiring): HubSudo {
         service.endChange(id, reason);
       },
     },
-    push: (message) => push.send(message),
+    push: pushToAdmins(push),
     hostName: hostNameOf(cfg, hosts),
     audit,
   });
@@ -97,7 +98,7 @@ export function createHubSudo(wiring: ServiceWiring): HubSudo {
     acceptsDevices: (hostId) => (changes.signers()[hostId]?.devices ?? 0) > 0,
     client,
     names: sudoNames(cfg, hosts, lister),
-    push: (message) => push.send(message),
+    push: pushToAdmins(push),
     approveChange: (id, ticket) => changes.approve(id, ticket),
     onChangeEnded: (id, reason) => {
       void changes.approvalEnded(id, reason);

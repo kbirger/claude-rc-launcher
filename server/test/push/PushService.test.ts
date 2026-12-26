@@ -3,7 +3,13 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writ
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PushService } from "../../src/push/PushService";
-import type { PushMessage, PushSubscriptionJson, PushTransport } from "../../src/push/PushService";
+import type {
+  PushAudience,
+  PushMessage,
+  PushOwner,
+  PushSubscriptionJson,
+  PushTransport,
+} from "../../src/push/PushService";
 import { defined, rejection } from "../support";
 
 const dirs: string[] = [];
@@ -23,6 +29,8 @@ const sub = (num: number | string, path = "token"): PushSubscriptionJson => ({
   keys: { p256dh: `p256dh-${num}`, auth: `auth-${num}` },
 });
 const message: PushMessage = { title: "SSH request", body: "node-1 wants access", url: "/access", tag: "ssh-1" };
+const alice: PushOwner = { id: "alice", role: "admin" };
+const admins: PushAudience = { role: "admin" };
 
 function fake(status: number | ((sub: PushSubscriptionJson) => number) = 201) {
   const calls: { sub: PushSubscriptionJson; payload: string }[] = [];
@@ -54,8 +62,8 @@ describe("PushService", () => {
   test("subscribe replaces an entry with the same endpoint", async () => {
     const dir = tempDir();
     const service = make(dir);
-    await service.subscribe("alice", sub(1));
-    await service.subscribe("alice", { ...sub(1), keys: { p256dh: "new", auth: "new" } });
+    await service.subscribe(alice, sub(1));
+    await service.subscribe(alice, { ...sub(1), keys: { p256dh: "new", auth: "new" } });
     const all = Object.values(stored(dir)).flat().flat();
     expect(JSON.stringify(all)).toContain('"new"');
     expect(JSON.stringify(all).match(/token\/1/g)?.length).toBe(1);
@@ -64,9 +72,9 @@ describe("PushService", () => {
   test("subscribe keeps at most 20 entries per user and drops the oldest", async () => {
     const dir = tempDir();
     const service = make(dir);
-    for (let num = 0; num < 22; num++) await service.subscribe("alice", sub(num));
+    for (let num = 0; num < 22; num++) await service.subscribe(alice, sub(num));
     const { calls, transport } = fake();
-    await make(dir, transport).send(message);
+    await make(dir, transport).send(message, admins);
     const endpoints = calls.map((call) => call.sub.endpoint);
     expect(endpoints).toHaveLength(20);
     expect(endpoints).not.toContain(sub(0).endpoint);
@@ -76,32 +84,94 @@ describe("PushService", () => {
 
   test("subscribe rejects an endpoint that is not https", async () => {
     const service = make(tempDir());
-    await rejection(service.subscribe("alice", { ...sub(1), endpoint: "http://push.example.com/x" }));
-    await rejection(service.subscribe("alice", { ...sub(1), endpoint: "not a url" }));
+    await rejection(service.subscribe(alice, { ...sub(1), endpoint: "http://push.example.com/x" }));
+    await rejection(service.subscribe(alice, { ...sub(1), endpoint: "not a url" }));
   });
 
   test("unsubscribe removes only an entry of the same user", async () => {
     const dir = tempDir();
     const { calls, transport } = fake();
     const service = make(dir, transport);
-    await service.subscribe("alice", sub(1));
+    await service.subscribe(alice, sub(1));
     expect(await service.unsubscribe("bob", sub(1).endpoint)).toBe(false);
-    await service.send(message);
+    await service.send(message, admins);
     expect(calls).toHaveLength(1);
     expect(await service.unsubscribe("alice", sub(1).endpoint)).toBe(true);
     expect(await service.unsubscribe("alice", sub(1).endpoint)).toBe(false);
-    await service.send(message);
+    await service.send(message, admins);
     expect(calls).toHaveLength(1);
   });
 
   test("send calls the transport for each entry", async () => {
     const { calls, transport } = fake();
     const service = make(tempDir(), transport);
-    await service.subscribe("alice", sub(1));
-    await service.subscribe("bob", sub(2));
-    await service.send({ ...message, grantId: "g1", close: true });
+    await service.subscribe(alice, sub(1));
+    await service.subscribe({ id: "bob", role: "admin" }, sub(2));
+    await service.send({ ...message, grantId: "g1", close: true }, admins);
     expect(calls.map((call) => call.sub.endpoint).sort()).toEqual([sub(1).endpoint, sub(2).endpoint]);
     expect(JSON.parse(calls[0].payload)).toEqual({ ...message, grantId: "g1", close: true });
+  });
+
+  test("send reaches only the devices whose user has the role of the audience", async () => {
+    const dir = tempDir();
+    const service = make(dir);
+    await service.subscribe({ id: "reader", role: "read" }, sub(1));
+    await service.subscribe({ id: "writer", role: "write" }, sub(2));
+    await service.subscribe(alice, sub(3));
+
+    // A new service reads the roles from the file.
+    const receivers = async (audience: PushAudience) => {
+      const { calls, transport } = fake();
+      await make(dir, transport).send(message, audience);
+      return calls.map((call) => call.sub);
+    };
+
+    // The transport gets the subscription without the role.
+    expect(await receivers(admins)).toEqual([sub(3)]);
+    expect(await receivers({ role: "write" })).toEqual([sub(2), sub(3)]);
+    expect(await receivers({ role: "read" })).toEqual([sub(1), sub(2), sub(3)]);
+  });
+
+  test("a device that registers again after its user lost admin gets no more admin messages", async () => {
+    const { calls, transport } = fake();
+    const service = make(tempDir(), transport);
+    await service.subscribe(alice, sub(1));
+    await service.subscribe({ id: "alice", role: "read" }, sub(1));
+    await service.send(message, admins);
+    expect(calls).toEqual([]);
+  });
+
+  test("the entries of a version 1 file count as admin, and the next write saves version 2", async () => {
+    const dir = tempDir();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "subscriptions.json"),
+      JSON.stringify({ version: 1, subscriptions: { alice: [sub(1), { endpoint: "no keys" }] } }),
+    );
+    const { calls, transport } = fake();
+    const service = make(dir, transport);
+    await service.send(message, admins);
+    expect(calls.map((call) => call.sub)).toEqual([sub(1)]);
+    await service.subscribe({ id: "reader", role: "read" }, sub(2));
+    expect(JSON.parse(readFileSync(join(dir, "subscriptions.json"), "utf8"))).toEqual({
+      version: 2,
+      subscriptions: { alice: [{ ...sub(1), role: "admin" }], reader: [{ ...sub(2), role: "read" }] },
+    });
+  });
+
+  test("a version 2 entry without a known role, and a file of an unknown version, get no messages", async () => {
+    const dir = tempDir();
+    mkdirSync(dir, { recursive: true });
+    const { calls, transport } = fake();
+
+    for (const version of [2, 3]) {
+      const role = version === 2 ? "owner" : "admin";
+      const subscriptions = { alice: [{ ...sub(1), role }, ...(version === 2 ? [sub(2)] : [])] };
+      writeFileSync(join(dir, "subscriptions.json"), JSON.stringify({ version, subscriptions }));
+      await make(dir, transport).send(message, { role: "read" });
+    }
+
+    expect(calls).toEqual([]);
   });
 
   test("send deletes an entry on 404 and 410 and keeps it on 500", async () => {
@@ -109,11 +179,11 @@ describe("PushService", () => {
     const status: Record<string, number> = { [sub(1).endpoint]: 404, [sub(2).endpoint]: 410, [sub(3).endpoint]: 500 };
     const { calls, transport } = fake((subscription) => status[subscription.endpoint] ?? 201);
     const service = make(dir, transport);
-    for (const num of [1, 2, 3]) await service.subscribe("alice", sub(num));
-    await service.send(message);
+    for (const num of [1, 2, 3]) await service.subscribe(alice, sub(num));
+    await service.send(message, admins);
     expect(calls).toHaveLength(3);
     calls.length = 0;
-    await service.send(message);
+    await service.send(message, admins);
     expect(calls.map((call) => call.sub.endpoint)).toEqual([sub(3).endpoint]);
   });
 
@@ -127,9 +197,9 @@ describe("PushService", () => {
     };
 
     const service = make(tempDir(), transport);
-    await service.subscribe("alice", sub(1));
-    await service.subscribe("alice", sub(2));
-    await service.send(message);
+    await service.subscribe(alice, sub(1));
+    await service.subscribe(alice, sub(2));
+    await service.send(message, admins);
     expect(calls).toHaveLength(2);
   });
 
@@ -137,8 +207,8 @@ describe("PushService", () => {
     const lines: string[] = [];
     const { transport } = fake();
     const service = make(tempDir(), transport, (line) => lines.push(line));
-    await service.subscribe("alice", sub("secretpath", "wpush/secrettoken"));
-    await service.send(message);
+    await service.subscribe(alice, sub("secretpath", "wpush/secrettoken"));
+    await service.send(message, admins);
     expect(lines.length).toBeGreaterThan(0);
     const text = lines.join("\n");
     expect(text).toContain("push.example.com");
@@ -159,9 +229,9 @@ describe("PushService", () => {
     };
 
     const service = make(dir, transport);
-    await service.subscribe("alice", sub(1));
-    await service.send(message);
-    await service.send({ ...message, body: "", close: true });
+    await service.subscribe(alice, sub(1));
+    await service.send(message, admins);
+    await service.send({ ...message, body: "", close: true }, admins);
     expect(urgencies).toEqual(["request:high", "close:normal"]);
   });
 
@@ -172,7 +242,7 @@ describe("PushService", () => {
     const lines: string[] = [];
     const service = make(dir, fake().transport, (line) => lines.push(line));
     await rejection(service.publicKey());
-    await service.send(message);
+    await service.send(message, admins);
     expect(readFileSync(join(dir, "vapid.json"), "utf8")).toBe("{not json");
     expect(lines.some((line) => line.includes("send failed"))).toBe(true);
     writeFileSync(join(dir, "vapid.json"), JSON.stringify({ version: 1, publicKey: "pub", privateKey: "priv" }));
@@ -196,8 +266,8 @@ describe("PushService", () => {
       Promise.reject(Object.assign(new Error("secret text"), { code: "ECONNRESET" }));
 
     const service = make(dir, transport, (line) => lines.push(line));
-    await service.subscribe("alice", sub(1));
-    await service.send(message);
+    await service.subscribe(alice, sub(1));
+    await service.send(message, admins);
     const line = defined(lines.find((item) => item.includes("failed=")));
     expect(line).toContain("ECONNRESET");
     expect(line).not.toContain("secret text");

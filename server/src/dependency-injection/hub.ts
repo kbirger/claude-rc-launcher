@@ -35,6 +35,7 @@ import type { Presence } from "../shared/presence";
 import type { Timers } from "../shared/timers";
 import { TimersScheduler } from "../shared/TimersScheduler";
 import type { NodeSshOptions } from "../ssh/node/types";
+import type { Updater } from "../updates";
 import { NodeService } from "../updates/NodeService";
 import { loadWebFiles } from "../web/files";
 import { staticHandler } from "../web/static";
@@ -375,6 +376,8 @@ export interface HubLifecycleParts {
   processTrees: { stop(): void };
   processWatches: { stop(): void };
   sessionsStore: { stop(): void };
+  /** Its background work goes on after a restart. */
+  update: Pick<Updater, "background"> | undefined;
 }
 
 const START_ORDER = [
@@ -386,6 +389,7 @@ const START_ORDER = [
   "hubSudo",
   "daemonRefresh",
   "announceLocal",
+  "updateChecks",
 ] as const;
 
 const STOP_ORDER = [
@@ -393,6 +397,7 @@ const STOP_ORDER = [
   "hubSudo",
   "localSsh",
   "offRecord",
+  "updateChecks",
   "stopping",
   "watchers",
   "beatLoop",
@@ -451,6 +456,10 @@ export function hubLifecycle(parts: HubLifecycleParts) {
       processTrees: stopOf(parts.processTrees),
       processWatches: stopOf(parts.processWatches),
       sessionsStore: stopOf(parts.sessionsStore),
+      updateChecks: {
+        start: () => parts.update?.background?.start?.(),
+        stop: () => parts.update?.background?.stop?.(),
+      },
     },
     startOrder: START_ORDER,
     stopOrder: STOP_ORDER,

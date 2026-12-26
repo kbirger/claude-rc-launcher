@@ -16,6 +16,8 @@ export interface UpdateEntry {
   stepDetail?: string;
   /** A part of the update failed while the update itself went on, such as the authentik blueprint. */
   warning?: string;
+  /** While the machine still waits for authentik: the id of its checks. Their result clears or replaces `warning`. */
+  authentikCheck?: string;
 }
 
 /** One line of the output of an update. */

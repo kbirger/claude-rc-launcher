@@ -67,7 +67,7 @@ afterEach(() => {
 async function show() {
   const target = document.createElement("div");
   document.body.append(target);
-  const mounted = mount(NotifySwitch, { target });
+  const mounted = mount(NotifySwitch, { target, props: { canAdmin: true } });
   open.push(() => unmount(mounted));
   flushSync();
   await vi.waitFor(() => expect(target.textContent).not.toBe(""));
@@ -83,7 +83,7 @@ test("NotifySwitch says so without PushManager", async () => {
   Reflect.deleteProperty(globalThis, "PushManager");
   const target = document.createElement("div");
   document.body.append(target);
-  const mounted = mount(NotifySwitch, { target });
+  const mounted = mount(NotifySwitch, { target, props: { canAdmin: true } });
   open.push(() => unmount(mounted));
   flushSync();
   await Promise.resolve();
@@ -127,7 +127,7 @@ test("a service worker that never starts ends the change with a message instead 
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { ready: new Promise(() => {}) } });
     const target = document.createElement("div");
     document.body.append(target);
-    const mounted = mount(NotifySwitch, { target });
+    const mounted = mount(NotifySwitch, { target, props: { canAdmin: true } });
     open.push(() => unmount(mounted));
     flushSync();
     await vi.advanceTimersByTimeAsync(10_000);
