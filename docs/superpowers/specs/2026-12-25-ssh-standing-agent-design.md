@@ -19,10 +19,10 @@ runs the printed `ssh -F <config> <target>`. Tools that run `ssh` themselves, su
 extra flags.
 
 With this design, a session runs `ssh router`. The first login opens the approval on the owner's phone and waits. Later
-logins use the same grant, until the session stops using it. The hub stays the only signer, and the key never leaves it.
+logins use the same grant, until the approved time ends. The hub stays the only signer, and the key never leaves it.
 
-The owner's sessions mostly explore a host with many small commands. So one approval covers a burst of work, and the
-grant ends soon after the work stops.
+The owner's sessions mostly explore a host with many small commands. So one approval covers all logins to a
+target for the approved time, as today.
 
 ## Why this is possible now
 
@@ -63,7 +63,6 @@ If any of these happens, the design failed:
 
 - A signature from the hub without an approved, active grant.
 - A signature for a server whose host key is not the pinned one.
-- Approval prompts from connections without a limit. `claude-rc ssh request` has no limit today, and that stays.
 - A change that breaks today's flow.
 - A generated file that breaks `ssh` for the account.
 
@@ -71,6 +70,8 @@ If any of these happens, the design failed:
 
 - To keep one session from the grant of another session on the same node. Read [Security](#security).
 - To end SSH connections that are open when a grant ends. As today, only new logins stop.
+- Limits on the number of prompts. The owner left them out of scope on 2026-12-26. Logins that wait at the same time
+  still share one request (Decision 3).
 - Clients that do not read the ssh config or do not send the binding: OpenSSH older than 8.9, Dropbear's `dbclient`,
   paramiko and Go's `x/crypto/ssh`. They keep today's flow.
 - Test grants and maintenance grants. They keep their own agent and files. Issue 229 moves the maintenance run to
@@ -259,31 +260,14 @@ keeps the access request. So a late approval signs nothing for a client that lef
 If the hub answers a sign request with "the grant ended", the node drops the grant and starts again at step 2, once. This
 covers a grant that ends while a login is on its way, and a `DELETE` that did not reach the node.
 
-**After a lost connection.** Today a waiting request survives a restart of the node only on the hub. With one waiting
-request for each target, that would block the target for 10 minutes. So the hub ends the waiting connection requests of
-a node when the node comes online again, and the node fails its waiting logins at a reset. The next `ssh` asks again.
+**After a lost connection.** Today a waiting request survives a restart of the node only on the hub, and an approval of
+it then fails. So the hub ends the waiting connection requests of a node when the node comes online again, and the node
+fails its waiting logins at a reset. The next `ssh` asks again.
 
-**The end of a grant.** A grant from a connection ends at the first of these:
-
-- **5 minutes after its last signature.** The first 5 minutes start at the approval.
-- The minutes that the owner approved: 60 by default, 480 at most, as today.
-- A revoke, or any other reason of today.
-
-The hub owns both timers, and also checks them when it gets a sign request. An idle end has the new reason `idle`. The
-node learns of it through `DELETE /grants/:id`, as today. A grant from `claude-rc ssh request` has no idle end.
-
-An approval "for this login only" for sensitive targets can come later. It would end the grant after one signature.
-
-**The limits on prompts.** The hub enforces them for connection requests:
-
-- One waiting request for each node, instance and target.
-- After a deny, no new one for that node, instance and target for 10 minutes.
-- At most 5 requests for each instance in 10 minutes that did not get an approval. An approved request does not count,
-  so a session can work with many targets.
-- At most 10 such requests for each node in 10 minutes, because sessions of one account can use each other's agents.
-
-`claude-rc ssh request` has none of these limits, as today. All numbers are fixed in the code, like the other grant
-limits.
+**The end of a grant** works as today: after the minutes that the owner approved, 60 by default and 480 at most, or at a
+revoke. An earlier draft also ended a grant 5 minutes after its last login. That closes access sooner, but it asks again
+after each pause, and it is a second rule to explain. It can come later, like an approval "for this login only" for
+sensitive targets.
 
 ## Decision 4: the hub checks the binding and the login data
 
@@ -303,9 +287,9 @@ binding, the hub checks:
 - For the host-bound method, its server host key is the pinned host key.
 
 **The login data check applies to every grant**, also to explicit grants without a binding. Today the hub signs any data
-for a grant's key. That lets a session use a grant to sign something that is not a login, for example with
-`ssh-keygen -Y sign`. After this change the hub signs only an SSH login for the target's account. Without a binding, the
-session id cannot be checked, which is the same as today.
+for a grant's key. That lets a session use a grant to sign something that is not a login, for example with `ssh-keygen
+-Y sign`. No flow of the launcher needs that. After this change the hub signs only an SSH login for the target's
+account. Without a binding, the session id cannot be checked, which is the same as today.
 
 The agent of an instance always sends the binding. The hub's grant record gets a `trigger` field, and the hub refuses a
 sign without a binding on a grant that a connection started.
@@ -334,13 +318,10 @@ The grant record on the node gets the instance id, so that the agent finds the g
 An old hub does not send `connectRequests`. The node then writes no config blocks, and the agent lists no keys. So
 nothing changes until the hub is updated. An old node ignores the new fields and keeps today's flow. No new routes.
 
-`EndReason` in `web/src/lib/features/ssh/api.ts` gets `idle`, and the grant list gets a text for it.
-
 ## Decision 6: the approval screen and the push message
 
 A connection request has no reason. The screen shows the instance, the target, the account and the address, as today,
-and the line "Started by an SSH connection." The owner can change the minutes. The screen also says that access ends
-after 5 minutes without a login.
+and the line "Started by an SSH connection." The owner can change the minutes, as today.
 
 The push message is `<instance> is connecting to <target>`. The Deny button and the close message work as today. The
 phone app shows the same.
@@ -356,8 +337,8 @@ new way has been in use for some releases.
 - **The skill:** "Run `ssh <target>`. The first login waits while the owner approves. If it fails after about two
   minutes, run it once more. If the owner denied it, stop. Use `claude-rc ssh request` to give a reason first."
   `claude-rc ssh targets` lists the names, as today.
-- **The audit log** has the trigger of each request and the end reason `idle`.
-- **The user guide**, `docs/configuration.md` and `docs/cli.md` describe the config files, the switch and the limits.
+- **The audit log** has the trigger of each request.
+- **The user guide**, `docs/configuration.md` and `docs/cli.md` describe the config files and the switch.
 
 ## Windows
 
@@ -380,12 +361,11 @@ What gets stronger:
 
 - The hub signs only a login for the account of the target. Today it signs any data with the key of a grant.
 - With a binding, a signature works only for a session with the pinned host.
-- A grant from a connection ends soon after the work stops. Today it stays open for the full time.
 
 What gets weaker:
 
 - A connection request has no reason, so the owner knows less when they approve.
-- Another session can keep a grant alive with logins of its own, up to the approved minutes.
+- A session can cause prompts by accident, for example with a loop that runs `ssh` again after a deny.
 - The node changes `~/.ssh/config` of the account by one line.
 
 ## What was tested
@@ -413,9 +393,7 @@ Not tested: Windows, Ansible, Dropbear as a target, and the hub in the flow.
 - Failures: a sign after the end of the grant asks again once; a restart of the node with a waiting request; a client that
   leaves before the approval; a new host key for a target.
 - The start of a node: units that differ are replaced, and no instance restarts.
-- The hub: the idle end, also with a signature just before it, and the approved minutes as the limit; no idle end for
-  an explicit grant; the four limits on prompts; the login data check on every grant; no unbound sign on a grant from a
-  connection.
+- The hub: the approved minutes; the login data check on every grant; no unbound sign on a grant from a connection.
 - Old hub with new node, and new hub with old node.
 - Linux CI, with a real `ssh` and `sshd`: a login waits, the test approves, the login works. A server with another host
   key gets no signature.
@@ -425,13 +403,3 @@ Not tested: Windows, Ansible, Dropbear as a target, and the hub in the flow.
 No state migration and no manual step. The node writes the units again at its start (Decision 2), and writes the config
 files when the hub sends the targets. Update the hub and the nodes in any order. Restart an instance to use the new way
 in it.
-
-## Questions for the owner
-
-Each has a recommendation, which the text above follows:
-
-1. Is an end after 5 minutes without a login right?
-2. Are the limits on prompts right: 10 minutes after a deny, and 5 requests without an approval in 10 minutes for an
-   instance (10 for a node)?
-3. May the hub refuse to sign anything but a login on today's grants too (Decision 4)? A session that uses a grant to
-   sign a file would stop working. The docs do not describe such a use.
