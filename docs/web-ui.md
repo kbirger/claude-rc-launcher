@@ -252,7 +252,7 @@ Three settings control the server. Two control how it starts:
 - "Create a session at start" (`createSession`). On is the default. The server makes one empty session at start, and it brings back its recorded sessions after a crash or a restart. Off starts the server with no session.
 - "Session folders" (`spawnMode`). "Same folder" is the default: every session works in the same folder, so two sessions can change the same files. "Worktree" gives each new session its own git worktree (a separate checkout of the same repository). The folder must be a git repository.
 
-A third setting, "Allow SSH requests" (`sshRequests`), is off by default. When it is on, a session of the instance can ask for SSH access with `claude-rc ssh request`. A Windows node offers it only when the node has a working OpenSSH client. Read [SSH delegation](ssh-delegation.md).
+A third setting, "Allow SSH requests" (`sshRequests`), is off by default. When it is on, a session of the instance can ask for SSH access with `claude-rc ssh request`. On a Linux node, a plain `ssh <target>` asks too. A Windows node offers it only when the node has a working OpenSSH client. Read [SSH delegation](ssh-delegation.md).
 
 A fourth setting, "Allow sudo requests" (`sudoRequests`), is off by default. When it is on, a session of the instance can ask for one command as root with `claude-rc sudo`. You approve the command on the authentik page. On a Windows node, the command runs as `SYSTEM`, and the node refuses to turn the setting on until the `claude-rc-elevate` service runs. Read [Sudo approval on Windows](install.md#sudo-approval-on-windows).
 
@@ -517,7 +517,7 @@ A request of a node that accepts only devices shows "Approve on your phone" in p
 
 While a device change waits, the card Sudo devices shows it, below the card Sudo requests. Each change has the heading Device change, the device name, the admin who started it and the nodes. An add shows the short fingerprint in large type and the warning "This lets the device approve every sudo command on these nodes". Compare the fingerprint with the phone. A removal says to also remove a lost phone on each node by hand if the hub can be compromised. Open goes to the authentik page, and only shows when a node of the change reports authentik. Otherwise the change shows "Approve on a phone that already approves sudo". Deny ends the change. Read [Device changes](sudo-approval.md#device-changes).
 
-Below the card, under SSH requests, each SSH request shows the target, the node, the instance and the time. A pending request has Approve and Deny buttons. An active grant has a Revoke button. While the page is open, the SSH requests refresh every 5 seconds. The Sudo requests card refreshes every 5 seconds while it shows a request. If SSH access is not set up, the page shows a button that opens the setup.
+Below the card, under SSH requests, each SSH request shows the target, the node, the instance and the time. If a plain `ssh` started the request, it also shows "Started by an SSH connection." A pending request has Approve and Deny buttons. An active grant has a Revoke button. While the page is open, the SSH requests refresh every 5 seconds. The Sudo requests card refreshes every 5 seconds while it shows a request. If SSH access is not set up, the page shows a button that opens the setup.
 
 ## SSH access
 

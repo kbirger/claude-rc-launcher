@@ -2,6 +2,8 @@
 
 Date: 2026-11-23. Status: draft, waiting for approval.
 
+The design [SSH access that asks on the first connection](2026-12-25-ssh-standing-agent-design.md) of 2026-12-25 extends this one. A plain `ssh <target>` asks for access, and the hub signs only logins. Where the two differ, the newer design is right.
+
 ## Intent
 
 A Claude Code session on a node sometimes needs to run commands on another machine over SSH. Today the owner does this by hand. The owner runs a dedicated `ssh-agent` on one host (`/run/claude-ssh-agent.sock`, root only). The owner types a key passphrase with `ssh-add`. The agent forgets the key at reboot. This works on one host only, and it needs a terminal.

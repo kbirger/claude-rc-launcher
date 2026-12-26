@@ -57,6 +57,7 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `instance.claude_bin` | `<service_home>/.local/bin/claude` | Claude executable used in `ExecStart`. Must be absolute |
 | `instance.claude_rc_args` | `["--spawn","same-dir"]` | Array of args after `remote-control --name <name>`; operator-only |
 | `instance.install_skill` | `true` | The node puts the `ssh-access` skill into the home of each user that its instances run as. Set `false` to turn this off. See [SSH delegation](ssh-delegation.md#the-ssh-access-skill) |
+| `instance.install_ssh_config` | `true` | A Linux node writes an ssh config for the targets into `~/.ssh` of its account, and one `Include` line into `~/.ssh/config`. A session can then ask for access with a plain `ssh <target>`. Set `false` to turn this off. The node then removes its files and leaves the `Include` line. See [SSH delegation](ssh-delegation.md#access-on-the-first-connection) |
 | `instance.name_prefix` | empty | Prefix for the default `--name`. Names must match `^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$` |
 
 The table `[authentik_blueprint]` is for the authentik host only. `authentik-setup --sudo --apply` prints it. Read [Keep the sudo objects in step with the release](authentication.md#keep-the-sudo-objects-in-step-with-the-release). An example:

@@ -13,33 +13,59 @@ import type { Runner } from "../../shared/runner";
 
 const FRONTMATTER = `---
 name: ssh-access
-description: Use this when a command must run on another machine, when a plain \`ssh\` to a machine fails with \`Permission denied (publickey)\`, or when the owner mentions SSH access to a machine from \`claude-rc ssh targets\`. This instance has no SSH key of its own and must not look for one. The skill explains how to ask the owner for temporary access.
+description: Use this before you run \`ssh\`, \`scp\`, \`rsync\` or \`git\` against another machine, when \`ssh\` waits or fails with \`Permission denied (publickey)\`, or when the owner mentions SSH access to a machine from \`claude-rc ssh targets\`. The owner approves each access on a phone. Do not look for an SSH key. The skill explains how to connect and what to do after a deny or a timeout.
 ---
 `;
 
 const BODY = `# SSH access to other machines
 
-You have no SSH key. The owner gives you temporary access, one request at a time. The owner approves each request on a phone.
+The owner gives you temporary access to a machine and approves each request on a phone. You get no SSH key. There are two ways: a plain \`ssh <target>\` that asks by itself, and \`claude-rc ssh request\`.
 
-## Steps
+## Start here
 
 1. Run \`claude-rc ssh targets\`. It lists the machines that you can ask for, as \`name  account@address\`. If it fails with \`SSH access is not turned on for this instance\`, stop. Tell the owner to turn on \`Allow SSH requests\` for this instance.
-2. Ask for one target for the time that you need. The default is 60 minutes and the most is 480 minutes. Run \`claude-rc ssh request <target> --minutes <n> --reason "<why>"\`. The command waits for the owner for up to 10 minutes. Run it in the background with the run_in_background option of the Bash tool. Tell the owner in plain words that a request is waiting on the Access requests page. Read the output of the command when it ends. The command prints \`waiting for approval\` first. That line does not mean the owner answered. Wait for the line \`approved\`. After it, the output has a socket path, a config path and an \`ssh -F ...\` line. If the output ends with an error line instead, see Messages. The line \`access ends at <time>\` shows the end of the access in UTC. It can be missing.
-3. Run the \`ssh -F <config> <target>\` line only after the output shows \`approved\`. On a Windows machine the line starts with the full path of \`ssh.exe\` in double quotes. Use that path exactly and never another \`ssh\` program. Add your remote command to the end, for example \`ssh -F <config> <target> 'uptime'\`. Use only that config file. Never add options that change the host key checks or the identity.
-4. There is nothing to clean up. The access ends at the end time or when the owner revokes it. Do not leave connections, tunnels or ControlMaster sessions open.
+2. Find out which way works for the target. This command opens no connection:
+
+   \`\`\`sh
+   test -n "$CLAUDE_RC_SSH_AGENT" && ssh -G <target> | grep -i '^identityagent'
+   \`\`\`
+
+   If it prints \`identityagent $CLAUDE_RC_SSH_AGENT\` or the value of that variable, use [Connect directly](#connect-directly). If it prints nothing, another value or an error, use [Ask first](#ask-first). This is normal on a Windows machine and for an instance that did not restart after an update.
+
+## Connect directly
+
+1. Tell the owner in plain words that you connect to the target and why, and that a request will wait on the Access requests page. The request itself shows no reason.
+2. Run \`ssh <target> '<command>'\` with the name from the list. Use no \`-F\` and no \`-i\`. The first login waits while the owner approves. This usually takes up to about 2 minutes and can take longer. Run it in the background with the run_in_background option of the Bash tool, or give the tool a timeout of 10 minutes. The default timeout of the tool is too short.
+3. After the approval, run more commands in the same way. \`scp\`, \`rsync\` and \`git\` work with the same name. They do not ask again until the access ends.
+
+If the login fails with \`Permission denied (publickey)\`, look at how long it waited. \`ssh\` shows the same text for a deny and for a timeout:
+
+- It failed after less than about 2 minutes: the owner denied it, or the hub refused it. Report this and stop. Do not run it again.
+- It failed after about 2 minutes or more: the time probably ran out. The request can still be open for the owner. Tell the owner, and run the same command once more. If it fails again, report this and stop.
+
+To give the owner a reason or a number of minutes with the request, do steps 1 and 2 of Ask first. After the line \`approved\`, run \`ssh <target>\` as above. It uses that access.
+
+## Ask first
+
+1. Ask for one target for the time that you need. The default is 60 minutes and the most is 480 minutes. Run \`claude-rc ssh request <target> --minutes <n> --reason "<why>"\`. The command waits for the owner for up to 10 minutes. Run it in the background with the run_in_background option of the Bash tool. Tell the owner in plain words that a request is waiting on the Access requests page. Read the output of the command when it ends. The command prints \`waiting for approval\` first. That line does not mean the owner answered. Wait for the line \`approved\`. After it, the output has a socket path, a config path and an \`ssh -F ...\` line. If the output ends with an error line instead, see Messages. The line \`access ends at <time>\` shows the end of the access in UTC. It can be missing.
+2. Run the \`ssh -F <config> <target>\` line only after the output shows \`approved\`. On a Windows machine the line starts with the full path of \`ssh.exe\` in double quotes. Use that path exactly and never another \`ssh\` program. Add your remote command to the end, for example \`ssh -F <config> <target> 'uptime'\`. Use only that config file. Never add options that change the host key checks or the identity.
 
 ## Rules
 
-- Ask once for each target, with the shortest time that works. Never retry in a loop.
-- If the owner denies the request or it times out, report this and stop.
+- Ask once for each target, with the shortest time that works. Never retry in a loop. Each login without access can send the owner a new request.
+- If the owner denies the request, report this and stop. After a timeout of \`ssh <target>\`, run it once more and then stop. After a timeout of \`claude-rc ssh request\`, stop.
+- There is nothing to clean up. The access ends at the end time or when the owner revokes it. Do not leave connections, tunnels or ControlMaster sessions open.
 - The access gives the full power of the account on the target. Run only the commands that the task of the owner needs. Prefer read-only commands. Say so before you change anything on the target.
 - Never look for, copy or print keys. Never try other credentials or your own SSH keys.
 - If ssh says that the access ended or the socket is gone, the grant is over. Ask again only if the owner agrees.
+- If ssh says \`Host key verification failed\`, stop and tell the owner. Never change the host key checks.
 
 ## Messages
 
 | Message | What to do |
 | --- | --- |
+| \`Permission denied (publickey)\` | A deny or a timeout. See Connect directly. |
+| \`Connection closed\` after a long wait | The time ran out. Run \`ssh <target>\` once more. |
 | \`approved\` | The owner approved. Run the \`ssh -F ...\` line that follows the socket and config paths. |
 | \`SSH access is not turned on for this instance\` | Tell the owner to turn on \`Allow SSH requests\` for this instance. |
 | \`no answer from the hub\` | The request timed out. The owner did not answer in 10 minutes. Report it and stop. |
