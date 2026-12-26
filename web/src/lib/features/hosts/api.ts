@@ -15,6 +15,8 @@ export type HostInfo = {
   stale?: boolean;
   target?: string;
   sessions?: boolean;
+  /** Set on `local` when the hub runs no sessions of its own: the entry is only the hub and its update. */
+  hubOnly?: boolean;
 };
 
 export const listHosts = () => request<HostInfo[]>("GET", "/api/hosts");

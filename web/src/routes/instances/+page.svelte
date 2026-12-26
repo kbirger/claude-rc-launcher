@@ -12,7 +12,9 @@
   const nodeName = $derived(shell.hosts.find((entry) => entry.id === host)?.name ?? host);
   // No node ticked in the filter means all nodes.
   const shown = $derived(
-    host ? [{ id: host, name: nodeName }] : shell.hosts.filter((entry) => inFilter(shell.nodes.selected, entry.id)),
+    host
+      ? [{ id: host, name: nodeName }]
+      : shell.sessionHosts.filter((entry) => inFilter(shell.nodes.selected, entry.id)),
   );
   // "+ New" starts on the node of the page. In the global mode that is the one ticked node. With none or several ticked, the dialog asks.
   function openNew() {
@@ -26,9 +28,9 @@
   {host ? `Instances on ${nodeName}` : "Instances"}
 </h2>
 <div class="mb-4 flex gap-2">
-  {#if !host && shell.hosts.length > 1}<div class="min-w-0 max-w-[50%] shrink-0">
+  {#if !host && shell.sessionHosts.length > 1}<div class="min-w-0 max-w-[50%] shrink-0">
       <NodeFilter
-        hosts={shell.hosts}
+        hosts={shell.sessionHosts}
         selected={shell.nodes.selected}
         ontoggle={shell.nodes.toggle}
         onclear={shell.nodes.clear}

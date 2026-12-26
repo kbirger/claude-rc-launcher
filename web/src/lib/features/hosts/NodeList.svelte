@@ -174,10 +174,18 @@
             <ArrowUp aria-hidden="true" />Update
           </Button>
         {/if}
-        <!-- Shows the instances of this node (the page sets the node filter to it). A node that is not running has nothing to show. -->
-        <Button variant="ghost" size="sm" class="h-8 px-2" disabled={h.status !== "ok"} onclick={() => onselect(h.id)}>
-          <Home aria-hidden="true" />{h.status === "ok" ? "Show instances" : "Unavailable"}
-        </Button>
+        <!-- Shows the instances of this node (the page sets the node filter to it). A node that is not running has nothing to show, and a hub without sessions of its own never has. -->
+        {#if !h.hubOnly}
+          <Button
+            variant="ghost"
+            size="sm"
+            class="h-8 px-2"
+            disabled={h.status !== "ok"}
+            onclick={() => onselect(h.id)}
+          >
+            <Home aria-hidden="true" />{h.status === "ok" ? "Show instances" : "Unavailable"}
+          </Button>
+        {/if}
       {/if}
     {/snippet}
     <li class="min-w-0">

@@ -55,6 +55,13 @@ function show(props: Partial<ComponentProps<typeof Harness>> = {}) {
 
 const filter = (item: HTMLElement) => item.querySelector('button[aria-label="Filter by node"]');
 
+test("a hub without sessions is not asked for instances and is not in the filter", async () => {
+  const item = show({ hosts: [{ id: "local", name: "hub", status: "ok", hubOnly: true }, hosts[1]!] });
+  await vi.waitFor(() => expect(urls).toContain("/api/hosts/nas/instances"));
+  expect(urls.some((url) => url.includes("/hosts/local/"))).toBe(false);
+  expect(filter(item)).toBeNull();
+});
+
 test("global mode: the title is Instances and the node filter shows", () => {
   const item = show({ selected: ["local"] });
   expect(item.querySelector("h2")!.textContent!.trim()).toBe("Instances");

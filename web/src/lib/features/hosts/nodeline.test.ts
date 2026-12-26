@@ -24,6 +24,12 @@ test("each component has its own text and its own update flag", () => {
   expect(components({ ...item, stale: true }, "0.12.4")[0]!.outdated).toBe(true);
 });
 
+test("a hub without sessions shows its service only", () => {
+  const item = { id: "local", name: "hub", status: "ok" as const, version: "0.12.4", hubOnly: true };
+  expect(components(item, "0.12.9")).toEqual([{ key: "service", text: "service 0.12.4", outdated: true }]);
+  expect(versionsText(item)).toBe("service 0.12.4");
+});
+
 test("a node without a client says so and has no update flag for it", () => {
   const item = { id: "a", name: "a", status: "ok" as const, version: "0.12.4", noClient: true };
   expect(components(item, "0.12.9")[1]).toEqual({ key: "client", text: "no client", outdated: false });
