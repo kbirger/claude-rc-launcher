@@ -1,6 +1,7 @@
 # One SSH agent for one command: ideas
 
-Date: 2026-12-26. Status: idea, not decided. It is an alternative to the standing agent in the spec
+Date: 2026-12-26. Status: idea, not decided. The wrapper gave way to a simpler form,
+[the agent in the ssh config](#no-wrapper-the-agent-in-the-ssh-config). The doc is an alternative to the standing agent in the spec
 [2026-12-25-ssh-standing-agent-design.md](../specs/2026-12-25-ssh-standing-agent-design.md)
 ([issue 220](https://github.com/kbirger/claude-rc-launcher/issues/220)). The owner proposed the wrapper while reviewing
 that spec.
@@ -166,20 +167,53 @@ through sudoers. This changes the group option:
 So the account is the border. Sessions under the account of the node are one trust zone with it. Real separation needs
 an account for the node that is not the account of the sessions, and a narrow root helper that starts them.
 
+## The accounts decision
+
+The owner decided on 2026-12-26: a node shares an account with its sessions, and only the hub gets its own account. So
+everything under the account of a node is one trust zone, and the groups are dropped.
+
+No SSH design can then keep one session from the grant of another. The choice is how long a grant stays usable against
+how often the owner has to approve. The owner's sessions mostly explore hosts with many small commands. A grant that
+ends with each command would ask too often. A grant can end when it is idle: about 5 minutes after the last login, and
+after 60 minutes at most.
+
+## No wrapper: the agent in the ssh config
+
+`IdentityAgent` in an ssh config names the agent for one host. So an included file can point each target at the agent of
+the instance, only inside a session:
+
+```text
+Match originalhost router exec "test x$CLAUDE_RC_SSH_AGENT != x"
+  HostName 192.168.1.1
+  User admin
+  IdentityAgent $CLAUDE_RC_SSH_AGENT
+```
+
+The unit sets `CLAUDE_RC_SSH_AGENT`. `SSH_AUTH_SOCK` does not change.
+
+Tested on 2026-12-26 with OpenSSH 9.6p1, a local `sshd` and two stand-in agents that only logged the requests:
+
+- `ssh`, `scp` and `git` to the target used the agent of the instance. It got `session-bind@openssh.com` before the
+  list request.
+- `ssh` to another host used the agent in `SSH_AUTH_SOCK`, inside and outside a session.
+- Without the variable, the block did not apply, and the user's own entry with the same name did.
+
+Not tested: a login that succeeds, `rsync`, Ansible and Windows, where the `exec` test needs another command.
+
+What this changes in the spec: no change of `SSH_AUTH_SOCK`, and no pass-through to an upstream agent. The `Include`
+line in `~/.ssh/config` stays.
+
+**An error in the included file stops every `ssh` of the account.** Two forms failed in the test: `\"` inside the `exec`
+text, and `IdentityAgent ${CLAUDE_RC_SSH_AGENT}` with braces when the variable has no value, also for other hosts. The
+form `$NAME` without braces works. The node must check a new file with `ssh -G`, with and without the variable, before
+it replaces the old one.
+
 ## Suggested direction
 
-1. Replace the standing agent with `claude-rc ssh run`, with grants that end with the run. This needs no root.
-2. On a machine where the launcher has its own account, `claude-rc`, give each instance a group. The draft in
-   [PR 238](https://github.com/kbirger/claude-rc-launcher/pull/238) proposes that account, with a narrow root helper
-   that writes the units. The group is then one `Group=` line in the template of the helper. The helper picks the
-   number, never the caller.
-3. On a single-user node, build no groups. Document that everything under its account is one trust zone.
-4. Do not build a group for each run. Sessions of one instance stay one trust zone.
+1. A standing agent for each instance, reached through the included config. No wrapper.
+2. A grant that ends when it is idle, with a fixed limit. For sensitive targets, a grant for one login.
 
 ## Open questions
 
-1. The wrapper only, or also the standing agent for targets where convenience matters more?
-2. May a target allow a time window, or does each grant end with its run?
-3. Does the launcher get its own account on machines with more than one user, as the draft in PR 238 proposes?
-4. What ends a run when the wrapper is killed or a child stays in the background?
-5. How do the prompt limits of the spec (3 connection requests in 10 minutes) fit one approval for each run?
+1. May the launcher add the `Include` line to `~/.ssh/config`?
+2. Are 5 idle minutes and a limit of 60 minutes right?
