@@ -34,6 +34,7 @@ import type {
   UsersInfo,
 } from "../../instances";
 import type { ClaudeRun } from "../../sessions";
+import { adminEntry } from "../../shared/adminentry";
 import { HttpError } from "../../shared/HttpError";
 import { resolveWithinRoots } from "../../shared/paths";
 import type { Runner } from "../../shared/runner";
@@ -307,7 +308,7 @@ export class WinInstances implements Instances {
     if (o.serviceIsAdmin && !this.deps.spawnRestricted) throw new Error("serviceIsAdmin needs spawnRestricted");
   }
 
-  private adminName = () => `${this.o.serviceUser} (admin)`;
+  private adminName = () => adminEntry(this.o.serviceUser);
 
   private get runAs(): RunAsCheck {
     return this.o.runAs ?? runAsPolicyFor({ serviceUser: this.o.serviceUser }, () => undefined);

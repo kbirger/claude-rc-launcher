@@ -1,5 +1,8 @@
 import type { Hono } from "hono";
+import type { Config } from "../config";
+import { runAsPolicyFor } from "../instances";
 import type { PlatformDriver } from "../platform/driver";
+import { currentActor } from "../roles";
 import { KeyedQueue } from "../shared/KeyedQueue";
 import { createLocalSsh } from "../ssh/api/local";
 import type { LocalSsh, LocalSshOptions } from "../ssh/api/local";
@@ -47,20 +50,33 @@ export function sshGrantRouter(options: SshNodeOptions, runSsh: SshRunner) {
   return sshNodeApi({ grants, broker, keyscan: options.keyscan ?? keyscanDefault });
 }
 
-/** The managed target routes. They have no defaults: the wiring of the platform gives each part. */
-export function sshManagedRouter({ runAs, hostKeyFile, sshdReads }: SshManagedRoutes) {
+/** The accounts of a node, as the run-as policy reads them. */
+type RunAsConfig = Pick<Config, "allowedRunAs" | "serviceUser">;
+
+/**
+ * The managed target routes. They have no defaults: the wiring of the platform gives each part. The run-as policy of the
+ * sessions also decides which accounts can get a key line.
+ */
+export function sshManagedRouter(cfg: RunAsConfig, { runAs, hostKeyFile, sshdReads }: SshManagedRoutes) {
   return sshManagedApi({
-    installer: new ManagedKeyInstaller({ runAs, hostKeyFile, sshdReads, queue: new KeyedQueue() }),
+    installer: new ManagedKeyInstaller({
+      runAs,
+      accounts: runAsPolicyFor(cfg, currentActor),
+      hostKeyFile,
+      sshdReads,
+      queue: new KeyedQueue(),
+    }),
   });
 }
 
 /** The routes under `/ssh` of a node, also of the host `local` of a hub. */
 export function mountSshRoutes(
   api: Hono,
-  { sshManaged, ssh, runSsh }: { sshManaged?: SshManagedRoutes; ssh?: SshNodeOptions; runSsh: SshRunner },
+  parts: { cfg: RunAsConfig; sshManaged?: SshManagedRoutes; ssh?: SshNodeOptions; runSsh: SshRunner },
 ) {
+  const { cfg, sshManaged, ssh, runSsh } = parts;
   // The managed routes come first. A path they do not know falls through to the grant router.
-  if (sshManaged) api.route("/ssh", sshManagedRouter(sshManaged));
+  if (sshManaged) api.route("/ssh", sshManagedRouter(cfg, sshManaged));
   if (ssh) api.route("/ssh", sshGrantRouter(ssh, runSsh));
   else api.route("/ssh", unsupportedSshApi());
 }
@@ -73,7 +89,7 @@ export function localSsh({
   return createLocalSsh({
     ...options,
     mountRoutes: (api: Hono, node: NodeSsh) => {
-      mountSshRoutes(api, { ...node, runSsh });
+      mountSshRoutes(api, { ...node, cfg: options.cfg, runSsh });
     },
   });
 }
