@@ -107,6 +107,26 @@ capabilities:
 The command itself could still connect and use its own files. The test covered plain processes. It did not cover a
 real `claude` session, `ssh`, or two wrapped runs at the same time.
 
+#### Where the group comes from
+
+A group is a number to the kernel. It needs no entry in `/etc/group`. There are two ways to give one out:
+
+| | One group for each instance | One group for each run |
+|---|---|---|
+| Made | Once, with the instance. The unit gets `Group=<number>`. | By the node at the start of each run, from a reserved range |
+| Separates instances of one user | Yes, also for the control channel | Only the socket of a run. Another instance can still ask in the wrong name, and the owner gets a prompt. |
+| Separates sessions of one instance | No | Yes |
+| Who sets it | systemd, when it starts the unit | The node, for example with `systemd-run --uid --gid --pipe --wait` |
+| Files that get the group | Everything that the instance makes | What the run makes |
+
+The normal group of the user stays as a second group (`SupplementaryGroups=`), so the files of the user stay readable.
+A number for a run must not be used again while a process or a setgid file with it can exist, so the node counts up
+through a large range. `systemd-run` also puts the run in a cgroup of its own, so the node can see and stop children
+that stay behind. Neither way was tried with systemd yet.
+
+The two can be used together. The group for each instance is the smaller step and also helps the standing agent and
+today's grants.
+
 Limits:
 
 - **It needs root to set the group.** A root node can do it. A single-user node, such as kirhub, needs a small helper
@@ -132,7 +152,8 @@ Separate users for the instances (the run-as policy of issue 229) stay the stron
 Replace the standing agent with the wrapper, in two steps:
 
 1. `claude-rc ssh run`, with grants that end with the run.
-2. The group for each run, on nodes that can set it.
+2. A group for each instance, on system-scope nodes. A group for each run can follow, if sessions of one instance must
+   be kept apart too.
 
 ## Open questions
 
