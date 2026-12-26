@@ -18,13 +18,15 @@ The hub makes one Ed25519 key for each target. It locks every key in a vault. On
 
 The flow has five steps:
 
-1. A session runs `claude-rc ssh request <target>`. The node sends the request to the hub.
+1. A session runs `ssh <target>`. The login waits, and the node sends a request to the hub. Read [Access on the first connection](#access-on-the-first-connection). A session can also ask first with `claude-rc ssh request <target>`.
 2. The hub shows a pending request on the Access requests page. A badge on the menu counts the pending requests.
 3. You approve the request, and you unlock with one of your passkeys or your passphrase. Every grant needs a new unlock.
-4. The hub holds the key in memory for the length of the grant. The node opens a socket that has no key. It forwards each sign request to the hub, and the hub signs.
-5. The grant ends. The hub destroys the key in memory, and the node closes the socket.
+4. The hub holds the key in memory for the length of the grant. The `ssh` program asks an agent on the node for a signature. The agent has no key. It forwards each sign request to the hub, and the hub signs.
+5. The grant ends. The hub destroys the key in memory. The agent gets no more signatures for this grant.
 
-The node agent holds no key. A root user on a separate node can use the socket during a grant, but cannot copy the key. After the grant ends, the socket is useless.
+The node agent holds no key. A root user on a separate node can use the socket during a grant, but cannot copy the key. After the grant ends, the socket gives no signature.
+
+The hub signs only logins. For every grant, it checks that the data to sign is an SSH login to the account of the target with the key of the grant. So a session cannot use a grant to sign a file or a Git commit, for example with `ssh-keygen -Y sign`.
 
 This guarantee does not hold on the own host of the hub (the host `local`). Sessions there run with the trust of the hub. A root session on that host can read the memory of the hub during a grant, and so the open key and the unlock. It can also read `vault.json` and `hub-key.pem`. When you allow requests from instances of `local`, you give up the "cannot copy" guarantee for root sessions there.
 
@@ -34,7 +36,7 @@ Read [Architecture](#architecture) for diagrams of the parts and of one grant.
 
 A grant lasts 60 minutes by default and 480 minutes at most. When you approve, you can change the time. A test grant lasts 1 minute. A grant cannot be extended. These limits are fixed in the code. No configuration key changes them.
 
-A request that nobody answers expires after 10 minutes. The command in the session then fails with `no answer from the hub`.
+A request that nobody answers expires after 10 minutes. The command `claude-rc ssh request` then fails with `no answer from the hub`, and a login that still waits fails.
 
 ## Set up
 
@@ -346,11 +348,88 @@ A session of the instance can then run `claude-rc ssh`. It sees only the `ready`
 
 The node knows the instance from the channel that the session uses. On Linux, each instance has its own control socket in a folder that only the instance user can open. On Windows, each instance has its own token. A root session on Linux, or any session on Windows, can use the channel of another instance. So the approval screen shows the instance name as a claim and not as proof.
 
+### Access on the first connection
+
+On a Linux node, a session reaches a target with a plain `ssh <target>`. It needs no `claude-rc` command and no extra flags. `git`, `scp`, `rsync` and Ansible work in the same way, because they run `ssh`.
+
+These things happen:
+
+1. The first login opens a request, and you get a push message. The login waits.
+2. You approve the request and unlock. The login then goes on.
+3. Later logins of the instance to this target use the same grant, until its time ends. Then the next login asks again.
+
+Logins of one instance that wait for the same target share one request. There is no limit on the number of requests. If a session runs `ssh` again after a deny, you get a new request.
+
+Approve within about 2 minutes. The target closes a login that takes too long. The default of OpenSSH is 120 seconds (`LoginGraceTime`). If you are slower, this login fails, but the request stays open for 10 minutes. If you approve in that time, the next login works at once.
+
+A Windows node does not have this yet. Its sessions use `claude-rc ssh request`.
+
+#### What the way needs
+
+- The instance has Allow SSH requests on, and it runs as the account of the node service. An instance that runs as another account uses `claude-rc ssh request`.
+- The instance started after the update of the node. At its start, the node writes the variable `CLAUDE_RC_SSH_AGENT` into the units of the instances that exist, but it restarts no instance. It skips an instance that another change is busy with, until the next start of the node. Restart a running instance once. Until then, its sessions use `claude-rc ssh request`.
+- The hub and the node both have a version that knows this way. You can update them in any order.
+- The client is OpenSSH 8.9 or newer, or a program that runs it. The client must send the host binding, a message that proves to the agent which server the connection is for. An older OpenSSH, `dbclient` of Dropbear, paramiko and the SSH library of Go do not send it. They get no key from this agent. Use `claude-rc ssh request` for them.
+
+#### Files in the home of the account
+
+The node writes these files for its own account. They hold no secret.
+
+| File | Content |
+|---|---|
+| `~/.ssh/config.claude-rc` | The blocks of the targets. Changes to this file are not kept. |
+| `~/.ssh/claude-rc/known_hosts` | The pinned host key of each target. |
+| `~/.ssh/claude-rc/<target id>.pub` | The public key of each target. |
+
+The node also adds one line at the top of `~/.ssh/config`. It makes the file if there is none, and it changes nothing else in it. The path is absolute:
+
+```text
+Include /home/<user>/.ssh/config.claude-rc
+```
+
+The blocks apply only inside a session, where `CLAUDE_RC_SSH_AGENT` is set. In your own shell, `ssh` works as before. Other hosts also work as before, in a session too.
+
+The node writes the files again when the hub sends the list of targets. It checks every new file with `ssh -G` first. If the check fails, it keeps the old file and logs the reason. The log lines start with `ssh config:`.
+
+In these cases, the node does not write everything:
+
+- `~/.ssh/config` is a link, or other users can write to it. The node does not change it, and it logs the line to add by hand.
+- A target has a value that `ssh` could read in another way, for example an account with `%`. The node leaves out this target and logs it. Use `claude-rc ssh request` for it.
+- Another node on the same account wrote `config.claude-rc`. The node leaves the files alone and logs one line.
+
+To turn this off, set `install_ssh_config = false` in the `[instance]` table of `config.toml`, and restart the node. The node then removes its own files. The `Include` line stays, and it does nothing without the file. Read [Configuration](configuration.md).
+
+#### Logins by account and address
+
+A block also covers the account and the address of a target, for example `ssh admin@192.168.1.1`. So a Git remote or a script that names the address works too.
+
+This changes logins that worked before. If a session logs in to `<account>@<address>` of a target with a key of its own today, the same command now asks for your approval.
+
+This does not lock out a key that the session already has. If the ssh config of the account names an own key with `IdentityFile` for all hosts or for this address, `ssh` tries that key after a deny. If the target accepts it, the login works without your approval. `ssh` has no setting that prevents this. To close the gap, remove the public key of that own key from the target.
+
+Another account on the same address does not match. An address without an account matches only if the local account has the same name as the account of the target.
+
+A target works by its name only in these cases. The node logs one line for each:
+
+- Another target has the same account and address, for example on another port.
+- The account has a character other than letters, digits, `.`, `_`, `-`, `+` and `@`.
+- The address is the id of another target.
+
+#### Ansible and shared connections
+
+The blocks turn off shared connections (`ControlMaster no`). Flags on the command line win over the file. Ansible sets such flags by default, with `ControlPersist=60s`. So its connection can stay open for a minute after the last task, also when the grant has ended. To stop this, set `ssh_args = -o ControlMaster=no` in the `[ssh_connection]` section of `ansible.cfg`.
+
+#### One account is one trust zone
+
+All sessions of one account can use the sockets of each other. So a session can use an open grant of another instance of the same account. This is also true for `claude-rc ssh request`. A grant still works only for its target and only until it ends, and no session can copy the key. If two instances must not share access, run them on different nodes or accounts.
+
 ### The ssh-access skill
 
 A session does not know about `claude-rc ssh` by itself. The node installs a Claude Code skill that teaches it. The skill is named `ssh-access`.
 
-The skill tells the session to list the targets first. Then it asks for one target with the shortest time that works. It runs the `ssh -F` line that the request prints. It stops when the owner denies a request.
+The skill tells the session to list the targets first. Then the session checks whether `ssh <target>` can ask for access by itself. If it can, the session runs `ssh <target>` and waits. It runs it once more after a timeout, and it stops after a deny.
+
+If it cannot, or if the session wants to give you a reason first, the session runs `claude-rc ssh request` with the shortest time that works. Without the new way, it then runs the `ssh -F` line that the request prints.
 
 The node writes the skill to `~/.claude/skills/ssh-access/SKILL.md`. The home is the home of the user that the instances run as. This is the `instance.service_user` of the node, and the user of each instance that runs as another user. The hub does the same for the instances of its own host.
 
@@ -368,14 +447,23 @@ To turn this off, set `install_skill = false` in the `[instance]` table of `conf
 
 ## First use
 
-Inside a session of an enabled instance, do these steps:
+Inside a session of an enabled instance on a Linux node, do these steps:
 
 1. Run `claude-rc ssh targets`. The command lists each target as `<id>  <account>@<address>`.
+2. Run `ssh <target>`. The command waits.
+3. On your phone, open the Access requests page. The request shows the node, the instance, the target, the account and the time. It also shows the line "Started by an SSH connection." and a warning about the power of the account.
+4. Tap Approve, set the minutes, and unlock the key. The login goes on.
+
+### Ask first with a reason
+
+The command `claude-rc ssh request` works on every node, also on Windows. Use it to give a reason, to ask for a number of minutes, or when `ssh <target>` cannot ask by itself:
+
+1. Run `claude-rc ssh targets`.
 2. Run `claude-rc ssh request <target> --minutes 30 --reason "read logs"`. Both options are optional. The command waits.
-3. On your phone, open the Access requests page. The request shows the node, the instance, the target, the account and the time. It also shows a warning about the power of the account.
+3. On your phone, open the Access requests page. The request also shows the reason.
 4. Tap Approve, set the minutes, and unlock the key.
 5. The command prints the line `approved`, the end time of the access, the path of the socket, the path of the SSH configuration file and the command to run.
-6. Run the printed command. It has the form `ssh -F <config> <target>`.
+6. Run the printed command. It has the form `ssh -F <config> <target>`. In a session that has [access on the first connection](#access-on-the-first-connection), `ssh <target>` uses this grant too.
 
 The command `claude-rc ssh` finds the node through the variable `CLAUDE_RC_SSH_CONTROL`. The unit of an enabled instance sets it. A command that runs elsewhere prints `SSH access is not turned on for this instance`.
 
@@ -449,11 +537,12 @@ Access ends in these ways:
 - It expires at the end time.
 - You tap Revoke.
 - You disable a target. The hub ends its active grants and refuses its pending requests.
+- The host key of a target changes to another one. The hub ends the active and the pending grants of the target, because you gave them for the old host. It also sends the new key to the nodes. The first host key of a target ends no grant.
 - You retire a target. The hub ends its active grants, refuses its pending requests, and deletes the target and its key. For a managed target, the retire waits a few seconds for the node.
 - The hub restarts. This ends all grants, because grants live in memory only.
-- A node loses its event stream to the hub. The hub ends the active grants of that node.
+- A node loses its event stream to the hub. The hub ends the active grants of that node. When the node comes back, the hub also ends the pending requests that an SSH connection started. The next `ssh` asks again.
 - You remove a node from the hub. The hub ends all grants of that node, also the pending requests.
-- You turn off Allow SSH requests for an instance, or you delete the instance. The node closes the control socket of the instance and tells the hub. The hub ends all grants of that instance with the reason `revoked`.
+- You turn off Allow SSH requests for an instance, or you delete the instance. The node closes the agent and the control socket of the instance and tells the hub. The hub ends all grants of that instance with the reason `revoked`.
 
 Disable a target to stop new grants and keep the key. Tap Enable to use it again. The target goes back to `draft`, and you must run the test again. A session cannot request a `draft` target, so the target is not usable until the test passes.
 
@@ -757,6 +846,8 @@ On the own host of the hub (the host `local`), the same node routes run inside t
 
 ### One grant
 
+This diagram shows a grant of `claude-rc ssh request`. A grant that an SSH connection started is in the next section.
+
 ```mermaid
 sequenceDiagram
   autonumber
@@ -778,7 +869,7 @@ sequenceDiagram
   loop Each signature
     S->>N: Sign request on the agent
     N->>H: ssh.sign event
-    H->>H: Check that the grant is active, the node and the key
+    H->>H: Check the grant, the node, the key and that the data is a login
     H->>N: POST /api/ssh/sign-result
     N-->>S: Signature
   end
@@ -797,6 +888,42 @@ These points belong to the diagram:
 - The ssh configuration file of the grant sets `IdentityAgent`, `IdentitiesOnly yes`, `StrictHostKeyChecking yes` and `ControlMaster no`. The host key comes from the target record, so a session cannot accept a new host key.
 - An open SSH connection stays open after the end of the grant. Only new signatures stop.
 - If the node stream is lost, the hub ends the active grants of that node with `node-lost`. If the instance turns off its SSH requests, the hub ends its grants with `revoked`.
+
+### A grant from a connection
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant S as ssh in the session
+  participant A as Agent of the instance, on the node
+  participant H as Hub
+  participant P as Owner
+  participant T as Target
+  S->>T: Key exchange. ssh checks the pinned host key.
+  S->>A: Host binding: host key, session id, signature of the host key
+  S->>A: List the keys
+  A-->>S: The public keys of the targets with this host key
+  S->>A: Sign the login
+  opt The instance has no active grant for the target
+    A->>H: ssh.request event with the trigger connect
+    H-->>P: Push message, and the request on Access requests
+    P->>H: Approve, with the minutes and the passkey or passphrase
+    H->>A: POST /api/ssh/grants with the trigger connect
+  end
+  A->>H: ssh.sign event with the host binding
+  H->>H: Check the grant, the host binding and the login
+  H->>A: POST /api/ssh/sign-result
+  A-->>S: Signature
+  S->>T: Login with the signature
+```
+
+These points belong to the diagram:
+
+- Each instance with Allow SSH requests on that runs as the account of the node has one agent, which runs all the time. Its socket is `agent.sock`, next to `control.sock`. It holds public keys only.
+- The host binding is the message `session-bind@openssh.com` of OpenSSH. The host key of the server signs the id of the connection. So a signature works only for one connection to the pinned host.
+- The hub does not trust the node. It checks the host binding again, and it signs nothing without a host binding for a grant that a connection started.
+- The agent gives no key and no signature to a forwarded agent connection.
+- If `ssh` stops before you approve, the request stays open. The late approval makes the grant, but it signs nothing for the `ssh` that stopped.
 
 ### How a key is locked
 
@@ -840,6 +967,7 @@ The hub runs only on Linux. A node can run on Linux or Windows. The flow is the 
 
 | Part | Linux node | Windows node |
 |---|---|---|
+| Access on the first connection | Yes. Read [Access on the first connection](#access-on-the-first-connection). | Not yet. Sessions use `claude-rc ssh request`. |
 | Control channel | One Unix socket for each instance, `/run/claude-rc-ssh/<instance>/control.sock`. The folder has mode 700 and belongs to the instance user. | One named pipe for the node, `\\.\pipe\claude-rc-control-<hex>`. Each instance has its own token in `CLAUDE_RC_SSH_TOKEN`. |
 | How the node knows the instance | The socket that the session opened | The token that the session sends |
 | Agent of a grant | A Unix socket in the folder of the instance | A named pipe, `\\.\pipe\claude-rc-agent-<hex>`. Only SYSTEM and the service user can open it. |
@@ -868,7 +996,7 @@ SSH requests on a Windows node are built and have tests, but nobody tried them o
 If a session asks for SSH access, the hub sends a push message to each registered device of an admin. The message tells you that a request waits. You still approve on the Access requests page.
 
 - Only an admin gets the message. Other users can register a device too, but it gets no SSH messages. Turn on Notify this device on the Notifications page, under Settings in the menu. Read [Web UI](web-ui.md#notifications).
-- The message holds the target id, the instance name, the minutes and the reason. The reason is cut to 120 characters. If the instance has no name, the message shows the instance id.
+- For `claude-rc ssh request`, the message holds the target id, the instance name, the minutes and the reason. The reason is cut to 120 characters. For an SSH connection, the message is `<instance> is connecting to <target>`, because there is no reason. If the instance has no name, the message shows the instance id.
 - A test grant sends no message.
 - On Android Chrome, the message has an Open button and a Deny button. Deny refuses the request. There is no Approve button, because the unlock needs a passkey or passphrase on the page.
 - Safari and iOS show no buttons.
@@ -886,6 +1014,7 @@ The files `<state_dir>/ssh/vault.json` and `<state_dir>/ssh/targets.json` hold a
 
 A Windows node can host sessions that ask for access. The steps are the same as on a Linux node. These points are different:
 
+- A plain `ssh <target>` does not ask for access yet. A session runs `claude-rc ssh request` and then the printed command.
 - The node needs the Windows OpenSSH client, version 9.0 or newer. The install script checks for it. If it is missing, the script installs it. The switch `-NoSshClient` skips this step.
 - The node checks the client at start and before each grant. If the client is missing or too old, the setting Allow SSH requests is not offered. The node gives the reason.
 - The agent and the control channel are named pipes. A session finds them in the variables `CLAUDE_RC_SSH_CONTROL` and `CLAUDE_RC_SSH_TOKEN`. Each start of an instance makes a new token.
@@ -895,6 +1024,7 @@ A Windows node can host sessions that ask for access. The steps are the same as 
 
 ## Known open checks
 
+- Access on the first connection was not tested with Ansible or with a Dropbear target.
 - The key on Asuswrt-Merlin was not tested across a reboot.
 - The router version of the provisioner script was not tested on a real router. Read [The router version](#the-router-version).
 - The provisioner was not tested with a real `claude` session and a real phone. The hand checks above are open.
@@ -912,6 +1042,10 @@ A Windows node can host sessions that ask for access. The steps are the same as 
 - `SSH access is not set up`: no one ran the hub setup. Open the SSH access page as an admin.
 - `SSH access is not turned on for this instance`: set Allow SSH requests to On for the instance, and restart the session.
 - `no answer from the hub`: nobody approved the request in 10 minutes. Ask again, and approve it sooner.
+- `Permission denied (publickey)` for `ssh <target>`: `ssh` shows the same text for a deny and for a timeout. If the login failed quickly, somebody denied it, or the hub refused it. If it failed after about 2 minutes or more, the time probably ran out: approve the request, and run `ssh <target>` once more.
+- `ssh <target>` fails at once and no request shows: the block of the target does not apply. In the session, run `ssh -G <target>`. The output must have the line `identityagent $CLAUDE_RC_SSH_AGENT`. If the line is missing, restart the instance, and look for lines with `ssh config:` in the log of the node.
+- `Host key verification failed` for `ssh <target>`: the server has another host key than the pinned one. If you changed the server, pin the new key. If not, find out why before you connect.
+- `the data to sign is not an SSH login`: a program tried to sign something else with the key of a grant. The hub signs only logins.
 - `the node has no user switch`: the node cannot run the install script as the account of the target. Install the line by hand.
 - `the unlock does not open the key`: the passphrase or the passkey is wrong. Unlock again.
 - `the unlock methods changed: approve again`: someone added, removed or rotated an unlock method during your approval. Approve again.

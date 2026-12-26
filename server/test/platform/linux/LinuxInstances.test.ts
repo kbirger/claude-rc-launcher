@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../../src/config/parse";
 import { instanceId } from "../../../src/instances/naming";
+import { OperationGuard } from "../../../src/instances/OperationGuard";
 import { runAsPolicyFor } from "../../../src/instances/RunAsPolicy";
 import type { TrustStore } from "../../../src/instances/types";
 import { renderDaemonUnit } from "../../../src/platform/linux/daemonunit";
@@ -1868,5 +1869,136 @@ describe("refreshDaemonUnits at the start of the node", () => {
       expect(await readFile(join(dir, serviceUnit), "utf8")).toBe(serviceText);
       expect(noShow()).toEqual(["daemon-reload", `restart ${serviceUnit}`]);
     });
+  });
+});
+
+describe("refreshInstanceUnits at the start of the node", () => {
+  const settings = { createSession: true, spawnMode: "same-dir" as const, sshRequests: true, sudoRequests: false };
+  const AGENT = /^Environment="CLAUDE_RC_SSH_AGENT=.*\n/m;
+  const alice = defined(USERS[1]);
+  let lines: string[];
+  const log = (line: string) => void lines.push(line);
+  /** A root node, whose service user is root too. */
+  const refresher = (over: Partial<Config> = {}, deps: Deps = {}) =>
+    svc(over, { isRoot: () => true, ownUid: () => 0, ...deps });
+  const commands = () => calls.map((call) => `${call.cmd} ${call.args.join(" ")}`);
+  const fileOf = (path: string) => join(dir, unitName(instanceId(path)));
+  const textOf = (path: string) => readFile(fileOf(path), "utf8");
+
+  /** Writes the unit of an older node: the same text without the line of the agent. */
+  async function older(path: string, options: Parameters<typeof renderUnit>[3] = {}): Promise<string> {
+    const current = renderUnit(cfg(), path, "n", { settings, sameAccount: true, ...options });
+    await writeFile(fileOf(path), current.replace(AGENT, ""));
+    return current;
+  }
+
+  beforeEach(() => {
+    lines = [];
+  });
+
+  test("units without the line get it, with one daemon-reload and nothing else", async () => {
+    const first = await older("/srv/a");
+    const second = await older("/srv/b");
+    expect(first).toMatch(AGENT);
+    await refresher().refreshInstanceUnits(log);
+    expect(await textOf("/srv/a")).toBe(first);
+    expect(await textOf("/srv/b")).toBe(second);
+    // No restart, no enable: a running instance keeps running, and a paused one stays paused.
+    expect(commands()).toEqual(["systemctl daemon-reload"]);
+    expect(lines).toEqual([]);
+  });
+
+  test("a unit whose line names another folder is rendered again", async () => {
+    await older("/srv/a");
+    const wrong = renderUnit(cfg(), "/srv/a", "n", { settings, sameAccount: true, sshDir: "/run/old" });
+    await writeFile(fileOf("/srv/a"), wrong);
+    await refresher().refreshInstanceUnits(log);
+    expect(await textOf("/srv/a")).toContain(
+      `CLAUDE_RC_SSH_AGENT=/run/claude-rc-ssh/${instanceId("/srv/a")}/agent.sock`,
+    );
+  });
+
+  test("a unit that has the line is not written, also when it differs in another way", async () => {
+    const current = await older("/srv/a");
+    const other = current.replace("RestartSec=10", "RestartSec=11");
+    await writeFile(fileOf("/srv/a"), other);
+    await refresher().refreshInstanceUnits(log);
+    expect(await textOf("/srv/a")).toBe(other);
+    expect(calls).toEqual([]);
+  });
+
+  test("SSH requests off, another account and a file that is not managed are left alone", async () => {
+    await older("/srv/off", { settings: { ...settings, sshRequests: false, sudoRequests: true } });
+    await older("/srv/alice", { runAs: runAsFor(cfg(), alice) });
+    await writeFile(fileOf("/srv/foreign"), "[Service]\nExecStart=/bin/true\n");
+    const before = await Promise.all(["/srv/off", "/srv/alice", "/srv/foreign"].map(textOf));
+    await refresher().refreshInstanceUnits(log);
+    expect(await Promise.all(["/srv/off", "/srv/alice", "/srv/foreign"].map(textOf))).toEqual(before);
+    expect(calls).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  test("a root node whose instances run as another service user writes no line", async () => {
+    const over = { serviceUser: "svc", serviceHome: "/var/lib/svc" };
+    await writeFile(fileOf("/srv/a"), renderUnit(cfg(over), "/srv/a", "n", { settings }));
+    await refresher(over).refreshInstanceUnits(log);
+    expect(await textOf("/srv/a")).not.toMatch(AGENT);
+    expect(calls).toEqual([]);
+  });
+
+  test("a busy instance is skipped with one line, and the others are refreshed", async () => {
+    await older("/srv/a");
+    const second = await older("/srv/b");
+    const busy = await textOf("/srv/a");
+    const guard = new OperationGuard<string>();
+    const release = guard.begin(instanceId("/srv/a"));
+    await refresher({}, { guard }).refreshInstanceUnits(log);
+    expect(await textOf("/srv/a")).toBe(busy);
+    expect(await textOf("/srv/b")).toBe(second);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(unitName(instanceId("/srv/a")));
+    // The refresh gives its own locks back, and keeps the one of the other operation.
+    expect(guard.isBusy(instanceId("/srv/a"))).toBe(true);
+    expect(guard.isBusy(instanceId("/srv/b"))).toBe(false);
+    release();
+  });
+
+  test("a write that fails and a user that is gone are one line each", async () => {
+    await older("/srv/a");
+    await mkdir(`${fileOf("/srv/a")}.tmp`);
+    await older("/srv/gone", { runAs: { ...runAsFor(cfg(), alice), user: "bob" } });
+    const last = await older("/srv/z");
+    await refresher().refreshInstanceUnits(log);
+    expect(await textOf("/srv/z")).toBe(last);
+    expect(lines).toHaveLength(2);
+    expect(commands()).toEqual(["systemctl daemon-reload"]);
+  });
+
+  test("a failed daemon-reload is one line", async () => {
+    await older("/srv/a");
+    hook = () => ({ code: 1, stdout: "", stderr: "boom" });
+    await refresher().refreshInstanceUnits(log);
+    expect(lines).toEqual(["instance units: daemon-reload failed: boom"]);
+  });
+
+  test("a system-scope node that is not root does nothing, and a user-scope node uses systemctl --user", async () => {
+    const before = (await older("/srv/a")).replace(AGENT, "");
+    await refresher({}, { isRoot: () => false }).refreshInstanceUnits(log);
+    expect(await textOf("/srv/a")).toBe(before);
+    await refresher({ scope: "user" }, { isRoot: () => false, ownUid: () => 1000 }).refreshInstanceUnits(log);
+    expect(await textOf("/srv/a")).toMatch(AGENT);
+    expect(commands()).toEqual(["systemctl --user daemon-reload"]);
+  });
+
+  test("a new instance and a settings change give the line only for the account of the node", async () => {
+    const service = svc({}, { ownUid: () => 0, sleep: () => Promise.resolve() });
+    const own = await service.start({ path: "/srv/a", settings: { sshRequests: true } });
+    const other = await service.start({ path: "/srv/b", user: "alice", settings: { sshRequests: true } });
+    expect(await readFile(join(dir, unitName(own.id)), "utf8")).toMatch(AGENT);
+    expect(await readFile(join(dir, unitName(other.id)), "utf8")).not.toMatch(AGENT);
+    await service.update(own.id, { sshRequests: false });
+    expect(await readFile(join(dir, unitName(own.id)), "utf8")).not.toMatch(AGENT);
+    await service.update(own.id, { sshRequests: true });
+    expect(await readFile(join(dir, unitName(own.id)), "utf8")).toMatch(AGENT);
   });
 });

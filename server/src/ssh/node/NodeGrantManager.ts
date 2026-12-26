@@ -6,6 +6,7 @@ import type { Chown } from "./files";
 import type { GrantAgentOptions } from "./GrantAgent";
 import { grantConfig, knownHostsLine } from "./grantconfig";
 import type { GrantPlatform, GrantSetup, Owner } from "./GrantPlatform";
+import type { GrantTable } from "./GrantTable";
 import type { PendingSigns } from "./PendingSigns";
 import type { AccessResult } from "./SshBroker";
 
@@ -36,12 +37,16 @@ export interface GrantRequest {
   account: string;
   hostKey: string;
   endsAt: number;
+  /** An SSH connection started the request: the agent of the instance uses the grant, so it needs no files. */
+  trigger?: "connect";
 }
 
-/** The part of `SshBroker` that a grant needs: the request of the node CLI that the grant answers. */
+/** The part of `SshBroker` that a grant needs: the request that the grant answers. */
 export interface GrantBroker {
   isWaiting(requestId: string): boolean;
   activate(requestId: string, result: AccessResult): boolean;
+  activateConnect(requestId: string): boolean;
+  failConnects(reason: string): void;
 }
 
 /** The agent of one grant. */
@@ -54,14 +59,16 @@ export interface GrantAgentLike {
 /** Makes the agent of a grant. It listens on the machine, so the wiring of the platform gives it. */
 export type GrantAgentFactory = (options: GrantAgentOptions) => GrantAgentLike;
 
-/** The answer of the hub to one sign request: a signature, or the reason it did not sign. */
-export type SignOutcome = { error: string } | { signature: Uint8Array };
+/** The answer of the hub to one sign request: a signature, or the reason it did not sign, with a code when the grant ended. */
+export type SignOutcome = { error: string; code?: "grant-ended" } | { signature: Uint8Array };
 
 export interface NodeGrantDeps {
   /** The top folder of the sockets and the files of the grants. */
   dir: string;
   broker: GrantBroker;
   signs: PendingSigns;
+  /** Gets each open grant. The agents of the instances look for their grants there. */
+  table: GrantTable;
   platform: GrantPlatform;
   probe: (config: string, targetId: string) => Promise<{ code: number; stderr: string }>;
   signTimeoutMs: number;
@@ -71,10 +78,9 @@ export interface NodeGrantDeps {
 }
 
 interface Grant {
-  agent: GrantAgentLike;
-  /** The folder of the instance: it holds the three files of the grant. */
-  folder: string;
   targetId: string;
+  /** The agent and the folder of the instance with the three files. Missing for a grant that a connection started. */
+  own?: { agent: GrantAgentLike; folder: string };
 }
 
 function grantFilePath(folder: string, grantId: string, suffix: string): string {
@@ -83,7 +89,8 @@ function grantFilePath(folder: string, grantId: string, suffix: string): string 
 
 /**
  * The SSH grants of a node. For each grant it runs an agent, writes an `ssh` config file, a known_hosts file and the
- * public key file in the folder of the instance, and ends the waiting sign requests when the grant ends. The routes in
+ * public key file in the folder of the instance, and ends the waiting sign requests when the grant ends. A grant that
+ * an SSH connection started has none of these: the agent of the instance finds it in the `GrantTable`. The routes in
  * `ssh/api/node.ts` parse a request, call one method and map a `NodeGrantError` to its status.
  */
 export class NodeGrantManager {
@@ -108,9 +115,11 @@ export class NodeGrantManager {
 
   /**
    * Starts a grant: the folders, the agent and the three files. On a failure the grant is removed again and the error
-   * is thrown on. A grant that answers a request of the node CLI also activates that request.
+   * is thrown on. A grant that answers a request of the node CLI also activates that request. A grant that answers the
+   * request of a connection makes no agent and no files, and the answer is empty.
    */
-  async open(request: GrantRequest): Promise<AccessResult> {
+  async open(request: GrantRequest): Promise<Partial<AccessResult>> {
+    if (request.trigger === "connect") return this.openForConnection(request);
     const { dir, platform, broker } = this.deps;
     const folder = join(dir, request.instanceId);
     this.requireOpenable(request, folder);
@@ -118,7 +127,7 @@ export class NodeGrantManager {
     const setup = await platform.prepare(folder, request.instanceId);
     if (!setup.ok) throw new NodeGrantError(409, setup.reason);
     const agent = this.makeAgent(request, folder, setup.owner);
-    this.grants.set(request.grantId, { agent, folder, targetId: request.targetId });
+    this.grants.set(request.grantId, { targetId: request.targetId, own: { agent, folder } });
     let result: AccessResult;
 
     try {
@@ -127,6 +136,9 @@ export class NodeGrantManager {
       await this.close(request.grantId);
       throw error;
     }
+
+    // Before the broker lets the waiting logins go on: they look for the grant. It can also have ended by now.
+    if (this.grants.has(request.grantId)) this.deps.table.add(request);
 
     if (request.requestId !== undefined && !broker.activate(request.requestId, result)) {
       // The request ended while the agent started.
@@ -137,12 +149,33 @@ export class NodeGrantManager {
     return result;
   }
 
+  /** Records a grant for the agent of its instance, then lets the waiting logins go on. */
+  private openForConnection(request: GrantRequest): Partial<AccessResult> {
+    const { grantId, requestId, targetId } = request;
+    const { broker, table } = this.deps;
+    this.requireNew(grantId);
+    this.grants.set(grantId, { targetId });
+    table.add(request);
+
+    if (requestId === undefined || !broker.activateConnect(requestId)) {
+      this.grants.delete(grantId);
+      table.remove(grantId);
+      throw new NodeGrantError(409, NO_WAITING_REQUEST);
+    }
+
+    return {};
+  }
+
+  private requireNew(grantId: string): void {
+    if (this.grants.has(grantId)) throw new NodeGrantError(409, "a grant with that id exists");
+  }
+
   /** The rules that a grant must pass before the node makes any folder or agent for it. */
   private requireOpenable(request: GrantRequest, folder: string): void {
     const socketPath = grantFilePath(folder, request.grantId, ".sock");
     if (!this.deps.platform.socketFits(socketPath))
       throw new NodeGrantError(400, `the socket path is longer than ${MAX_SOCKET_PATH} bytes`);
-    if (this.grants.has(request.grantId)) throw new NodeGrantError(409, "a grant with that id exists");
+    this.requireNew(request.grantId);
     // An answer to a request that ended (a timeout, a node restart) would start an agent that no session uses.
     if (request.requestId !== undefined && !this.deps.broker.isWaiting(request.requestId))
       throw new NodeGrantError(409, NO_WAITING_REQUEST);
@@ -199,23 +232,31 @@ export class NodeGrantManager {
     const grant = this.grants.get(grantId);
     if (!grant) return;
     this.grants.delete(grantId);
+    // The table comes first: an agent that hears of the end must not find the grant again.
+    this.deps.table.remove(grantId);
     this.deps.signs.fail(grantId, "the grant ended");
-    await grant.agent.stop();
+    if (!grant.own) return;
+    const { agent, folder } = grant.own;
+    await agent.stop();
     // The folder of the instance stays.
-    await Promise.all(GRANT_SUFFIXES.map((suffix) => removeQuietly(grantFilePath(grant.folder, grantId, suffix))));
+    await Promise.all(GRANT_SUFFIXES.map((suffix) => removeQuietly(grantFilePath(folder, grantId, suffix))));
   }
 
-  /** Ends every grant. Every waiting sign request fails first. */
+  /** Ends every grant. Every waiting sign request and every login that waits for the owner fails first. */
   async reset(): Promise<void> {
-    this.deps.signs.fail(undefined, "the node was reset");
+    const reason = "the node was reset";
+    this.deps.table.clear();
+    this.deps.signs.fail(undefined, reason);
+    this.deps.broker.failConnects(reason);
     await Promise.all([...this.grants.keys()].map((grantId) => this.close(grantId)));
   }
 
-  /** Runs `ssh` with the config file of a grant. 404 for an unknown grant. */
+  /** Runs `ssh` with the config file of a grant. 404 for an unknown grant, and 409 for a grant that has no files. */
   async probe(grantId: string): Promise<{ code: number; stderr: string }> {
     const grant = this.grants.get(grantId);
     if (!grant) throw new NodeGrantError(404, "no such grant");
-    return await this.deps.probe(grantFilePath(grant.folder, grantId, ".config"), grant.targetId);
+    if (!grant.own) throw new NodeGrantError(409, "the grant has no config file");
+    return await this.deps.probe(grantFilePath(grant.own.folder, grantId, ".config"), grant.targetId);
   }
 
   /** Settles a sign request: 404 for an unknown id, then 400 for a signature that is not 64 bytes. */
@@ -224,7 +265,7 @@ export class NodeGrantManager {
     if (!signs.has(signId)) throw new NodeGrantError(404, "no such sign request");
 
     if ("error" in outcome) {
-      signs.reject(signId, outcome.error);
+      signs.reject(signId, outcome.error, outcome.code);
       return;
     }
 

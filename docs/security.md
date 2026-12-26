@@ -60,9 +60,11 @@ SSH delegation lets a session use an SSH key that the hub holds. Read [SSH deleg
 - Only an `admin` can set up SSH access, add a target, approve a grant, unlock a key or revoke a grant. A `write` user can list the status, the targets and the grants. A `write` user can also turn on Allow SSH requests for an instance, because that is an instance option.
 - Every grant needs a new unlock. The hub holds a key in memory only while a grant is active. A stolen login cannot approve a grant, because the approval needs the unlock too.
 - A grant lasts 60 minutes by default and 480 minutes at most. A grant cannot be extended. A hub restart ends all grants.
-- The hub pins the SSH host key of each target. A session cannot be sent to another machine.
+- The hub signs only an SSH login for the account of the target, with the key of the grant. This holds for every grant. A session cannot use a grant to sign a file or a Git commit.
+- The hub pins the SSH host key of each target. A session cannot be sent to another machine. A new host key that replaces another one ends the grants of the target.
+- For a grant that an SSH connection started, the hub also checks the host binding of OpenSSH. It proves that the connection goes to the pinned host. Such a signature works only for that one connection. The agent on the node refuses a forwarded agent connection.
 - The line in `authorized_keys` limits the key to the source addresses of the allowed nodes. It also turns off forwarding. A Dropbear router is an exception. Read [The provisioner key](#the-provisioner-key).
-- When a session asks for SSH access, the hub sends a push message to each stored device of an admin. The message holds the target id, the instance name, the minutes and the reason, cut to 120 characters. It never holds a key, a passphrase or a grant secret. A test grant sends nothing.
+- When a session asks for SSH access, the hub sends a push message to each stored device of an admin. The message holds the target id and the instance name. For `claude-rc ssh request`, it also holds the minutes and the reason, cut to 120 characters. It never holds a key, a passphrase or a grant secret. A test grant sends nothing.
 - Any signed-in user can register a device. The hub stores the role of the login with the device, and only devices with the role `admin` get the messages about SSH and sudo requests. No message goes to other roles yet. A device that was registered before the hub stored roles counts as `admin`, because only an admin could register one.
 - The stored role changes when the device is registered again, which the app does each time it opens. So a person who loses the admin role keeps getting messages on a device until they open the app there with a new login, or turn the switch off, or the push service drops the device. To stop it at once, stop the hub, delete the file `<state_dir>/push/subscriptions.json`, and start the hub. A running hub writes the file again from its memory. The delete removes the devices of all users. Each device comes back when its user opens the app on it.
 - The hub keeps at most 20 devices for each user. The oldest device drops first. If an endpoint is registered again, it moves to the latest person.
@@ -73,6 +75,10 @@ These limits remain:
 - A grant gives the full power of the account on the target. A target cannot limit it to read-only.
 - A root session on a node can use the socket of a grant while the grant is active.
 - Sessions on the own host of the hub (the host `local`) run with the trust of the hub. During an active grant, a root session there can read the open key from the memory of the hub and read the unlock in transit. It can also read `vault.json` and `hub-key.pem`. If you allow requests from instances of `local`, you give up the "cannot copy the key" guarantee for root sessions there. On a separate node the guarantee holds.
+- One account on a node is one trust zone. A session can use the socket of another instance of the same account, and so its open grants.
+- A request that an SSH connection started has no reason. The approval page shows "Started by an SSH connection." If you do not expect the connection, deny it.
+- There is no limit on the number of requests. A session that runs `ssh` in a loop can send you many.
+- On a Linux node, the node adds one `Include` line to `~/.ssh/config` of its account. It checks each new file with `ssh -G` before it uses it. Set `install_ssh_config = false` to turn this off. Read [Access on the first connection](ssh-delegation.md#access-on-the-first-connection).
 - If an SSH connection is open when a grant ends, it keeps working.
 - The instance name on a request is a claim of the node, not proof.
 - The hub is a larger target, because it holds the keys. Keep `<state_dir>/ssh` in your backup, and protect it like `hub-key.pem`.

@@ -632,12 +632,13 @@ describe("tests and the real machine builders", () => {
       'import { runIcacls } from "../src/platform/windows/sshfiles";',
       'import { checkSshClientHere } from "../src/platform/windows/sshclient";',
       'import { createMaintenanceSsh } from "../src/ssh";',
+      'import { accountSshConfig } from "../src/platform/linux/wiring";',
       'import { linuxMachine } from "../src/platform/linux";',
       'import { windowsMachine } from "../src/platform/windows";',
       'import { diskFolderIo } from "../src/authentik/blueprintfolder";',
       'import { terminalIo } from "../src/authentik/prompt";',
       'import { windowsUpdateEnv } from "../src/platform/windows/update";',
-      'import { unixGrantAgent, unixSshControl } from "../src/platform/linux/wiring";',
+      'import { unixGrantAgent, unixInstanceAgent, unixSshControl } from "../src/platform/linux/wiring";',
       'import { pipeGrantAgent } from "../src/platform/windows/wiring";',
     ];
 

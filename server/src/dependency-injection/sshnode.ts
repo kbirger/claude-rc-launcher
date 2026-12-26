@@ -7,7 +7,6 @@ import { sshManagedApi, sshNodeApi, unsupportedSshApi } from "../ssh/api/node";
 import { keyscanDefault, probeDefault } from "../ssh/node/commands";
 import { ManagedKeyInstaller } from "../ssh/node/ManagedKeyInstaller";
 import { NodeGrantManager } from "../ssh/node/NodeGrantManager";
-import { PendingSigns } from "../ssh/node/PendingSigns";
 import type { NodeSsh, NodeSshFactory, SshManagedRoutes, SshNodeOptions } from "../ssh/node/types";
 
 const DEFAULT_SIGN_TIMEOUT_MS = 10_000;
@@ -29,12 +28,13 @@ export function withSigners(driver: Pick<PlatformDriver, "ssh" | "elevateSigners
 
 /** The grant routes of a node, on a grant manager of their own. */
 export function sshGrantRouter(options: SshNodeOptions) {
-  const { dir, events, broker } = options;
+  const { dir, broker } = options;
   const signTimeoutMs = options.signTimeoutMs ?? DEFAULT_SIGN_TIMEOUT_MS;
   const grants = new NodeGrantManager({
     dir,
     broker,
-    signs: new PendingSigns(events, signTimeoutMs),
+    signs: options.signs,
+    table: options.grants,
     platform: options.grantPlatform,
     createAgent: options.createAgent,
     probe: options.probe ?? probeDefault,

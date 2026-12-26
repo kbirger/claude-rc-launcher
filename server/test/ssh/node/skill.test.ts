@@ -59,6 +59,19 @@ describe("the text of the skill", () => {
     expect(SSH_SKILL).toContain("run_in_background");
   });
 
+  test("it has both ways, the check that picks one, and the rules after a deny and a timeout", () => {
+    const direct = SSH_SKILL.slice(SSH_SKILL.indexOf("## Connect directly"), SSH_SKILL.indexOf("## Ask first"));
+    const ask = SSH_SKILL.slice(SSH_SKILL.indexOf("## Ask first"), SSH_SKILL.indexOf("## Rules"));
+    expect(SSH_SKILL).toContain(`test -n "$CLAUDE_RC_SSH_AGENT" && ssh -G <target> | grep -i '^identityagent'`);
+    expect(direct).toContain("ssh <target> '<command>'");
+    expect(direct).toContain("run_in_background");
+    expect(direct).toContain("once more");
+    expect(direct).toContain("Do not run it again.");
+    expect(ask).toContain("claude-rc ssh request <target>");
+    expect(ask).toContain("ssh -F <config> <target>");
+    expect(SSH_SKILL).toContain("Never retry in a loop.");
+  });
+
   test("a different body gives a different hash and a different version", () => {
     expect(renderSkill(undefined, "other\n")).not.toBe(SSH_SKILL);
     expect(skillVersion("a")).not.toBe(skillVersion("b"));

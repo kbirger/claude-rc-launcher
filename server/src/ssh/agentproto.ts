@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { AgentProtocolError } from "./AgentProtocolError";
 import { Cursor } from "./Cursor";
 
-// SSH agent wire format (draft-miller-ssh-agent). Only what the launcher needs: list identities (type 11) and sign
-// (type 13) for Ed25519 keys. Every other request type is reported as "other" so the caller can answer with a failure.
+// SSH agent wire format (draft-miller-ssh-agent). Only what the launcher needs: list identities (type 11), sign
+// (type 13) for Ed25519 keys, and the OpenSSH extension (type 27) that binds a connection to a host key. Every other
+// request is reported as "other" so the caller can answer with a failure.
 // A frame is a 4-byte big-endian length and a payload. The first payload byte is the message type.
 // This module is pure: no sockets, no files, no keys. The caller owns the keys and the policy.
 
@@ -15,14 +16,27 @@ const KEY_NAME_BYTES = new TextEncoder().encode(KEY_NAME);
 const ED25519_KEY_LEN = 32;
 
 const FAILURE = 5;
+const SUCCESS = 6;
 const REQUEST_IDENTITIES = 11;
 const IDENTITIES_ANSWER = 12;
 const SIGN_REQUEST = 13;
 const SIGN_RESPONSE = 14;
+const EXTENSION = 27;
+
+/** The extension of OpenSSH 8.9 and later that tells the agent which host a connection goes to. */
+const SESSION_BIND = "session-bind@openssh.com";
 
 export type AgentRequest =
   | { type: "identities" }
   | { type: "sign"; keyBlob: Uint8Array; data: Uint8Array; flags: number }
+  | {
+      type: "session-bind";
+      hostKey: Uint8Array;
+      sessionId: Uint8Array;
+      signature: Uint8Array;
+      /** True when the client forwards the agent to the host. */
+      forwarding: boolean;
+    }
   | { type: "other"; code: number };
 
 export function concat(parts: Uint8Array[]): Uint8Array {
@@ -71,11 +85,21 @@ export function keyFingerprint(blob: Uint8Array): string {
   return `SHA256:${createHash("sha256").update(blob).digest("base64").replace(/=+$/, "")}`;
 }
 
-/** Reads one request payload. Types other than 11 and 13 give "other" with the type code. */
+/** Reads an extension request: a name, and fields that depend on it. A name other than SESSION_BIND gives "other". */
+function parseExtension(cursor: Cursor): AgentRequest {
+  if (cursor.text() !== SESSION_BIND) return { type: "other", code: EXTENSION };
+  const hostKey = cursor.string();
+  const sessionId = cursor.string();
+  const signature = cursor.string();
+  return { type: "session-bind", hostKey, sessionId, signature, forwarding: cursor.u8() !== 0 };
+}
+
+/** Reads one request payload. A request that the launcher does not know gives "other" with the type code. */
 export function parseRequest(payload: Uint8Array): AgentRequest {
   if (payload.length === 0) throw new AgentProtocolError("empty request");
   const code = payload[0];
   if (code === REQUEST_IDENTITIES) return { type: "identities" };
+  if (code === EXTENSION) return parseExtension(new Cursor(payload.subarray(1)));
   if (code !== SIGN_REQUEST) return { type: "other", code };
   const cursor = new Cursor(payload.subarray(1));
   const keyBlob = cursor.string();
@@ -97,6 +121,11 @@ export function identitiesAnswer(items: { blob: Uint8Array; comment: string }[])
 /** The answer to a sign request: type 14 and a string that holds `ssh-ed25519` and the 64-byte signature. */
 export function signAnswer(rawSignature: Uint8Array): Uint8Array {
   return frame(Uint8Array.of(SIGN_RESPONSE), sshString(concat([sshString(KEY_NAME_BYTES), sshString(rawSignature)])));
+}
+
+/** The answer to a request without a result that the launcher took: type 6. A complete frame. */
+export function successAnswer(): Uint8Array {
+  return frame(Uint8Array.of(SUCCESS));
 }
 
 /** The answer to a request that the launcher refuses: type 5. A complete frame. */

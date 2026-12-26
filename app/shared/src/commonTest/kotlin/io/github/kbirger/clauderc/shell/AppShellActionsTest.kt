@@ -118,6 +118,21 @@ class AppShellActionsTest {
         }
 
     @Test
+    fun thePromptOfAConnectionSaysSoAndKeepsTheMinutes() =
+        runTest {
+            val shell = Shell()
+            shell.hub.answers["/ssh/grants"] =
+                OK to
+                """[{"id":"g1","nodeId":"aihub","targetId":"t1","minutes":30,"trigger":"connect","state":"pending"}]"""
+            shell.phone.saveSlot("s-phone")
+            assertEquals("done", shell.actions.approve("ssh", "g1"))
+            val prompt = shell.keys.prompts.single()
+            assertEquals("SSH to t1 from aihub", prompt.title)
+            assertEquals("30 minutes · Started by an SSH connection.", prompt.subtitle)
+            assertEquals("""{$UNLOCK_JSON,"minutes":30}""", shell.hub.bodyOf("/g1/approve"))
+        }
+
+    @Test
     fun aMaintenanceGrantHasNoMinutes() =
         runTest {
             val shell = Shell()

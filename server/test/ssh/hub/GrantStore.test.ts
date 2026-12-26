@@ -107,6 +107,40 @@ describe("GrantStore", () => {
     expect(status(() => store.sign("nope", key.publicBlob, new Uint8Array([1])))).toBe(404);
   });
 
+  test("a request from a connection keeps its trigger, and its audit line names it", () => {
+    const { store, input, audit } = setup();
+    const grant = store.request({ ...input, trigger: "connect" });
+    expect(store.get(grant.id)?.trigger).toBe("connect");
+    expect(audit[0]).toBe(`audit ssh grant=${grant.id} event=requested node=node1 target=nas by=node1 trigger=connect`);
+    expect(store.request(input)).not.toHaveProperty("trigger");
+    expect(audit[1]).not.toContain("trigger");
+  });
+
+  test("requireActive refuses a grant that is unknown, pending or over with the code grant-ended", () => {
+    const { store, input, timers } = setup();
+
+    const codeOf = (id: string) => {
+      try {
+        return store.requireActive(id).state;
+      } catch (error) {
+        return error instanceof GrantError ? error.code : error;
+      }
+    };
+
+    const grant = store.request({ ...input, minutes: 1 });
+    expect(codeOf("nope")).toBe("grant-ended");
+    expect(codeOf(grant.id)).toBe("grant-ended");
+    store.approve(grant.id, "alice", fakeKey().key);
+    expect(codeOf(grant.id)).toBe("active");
+    // The time is over, and the timer has not fired yet.
+    const over = timers.now() + 60_000;
+
+    timers.now = () => over;
+
+    expect(codeOf(grant.id)).toBe("grant-ended");
+    expect(store.get(grant.id)?.endReason).toBe("expired");
+  });
+
   test("sign with another key blob throws 403", () => {
     const { store, input } = setup();
     const grant = store.request(input);

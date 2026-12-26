@@ -261,6 +261,7 @@ The hub keeps the keys in a vault: each key is sealed to one vault key. Each unl
 - `POST /targets/:id/scan` has the role `admin`. The body is `{node}`. The node reads the host keys of the target. The hub does not store them.
 - The answer is 200 `{keys}`, a list of `{line, fingerprint}`. A node that is not in the list of the target gets 409.
 - `POST /targets/:id/pin` has the role `admin`. The body is `{hostKey}`, one line `<type> <base64>`. The answer is 200 with the target. A bad line gets 400.
+- A new host key goes to the nodes of the target. If it replaces another key, the active and the pending grants of the target end with the reason `target-disabled`. The first pin ends no grant. This holds for `pin-managed` too.
 - `POST /targets/:id/pin-managed` has the role `admin`. It has no body. The managed node reads its own host key, and the hub pins it. The answer is 200 `{keys}`.
 - A target that is not managed gets 409. A node that returns no key gets 502.
 - `POST /targets/:id/authorize` has the role `admin`. It has no body. The managed node puts the key line into the key file of the account. The answer is 200 `{ok: true}`. For a `linux` target with a key file other than `authorized_keys`, the answer also has `sshdCheck`, which is `passed` or `skipped`.
@@ -273,7 +274,7 @@ The hub keeps the keys in a vault: each key is sealed to one vault key. Each unl
 
 - `GET /grants` has the role `write`. The answer is 200 with the list of grants.
 - A grant has `id`, `nodeId`, `instanceId`, `targetId`, `minutes`, `test`, `state` and `requestedAt`. The `state` is `pending`, `active` or `ended`.
-- A grant can have `reason`, `approvedAt`, `endsAt`, `approvedBy`, `endReason` and `maintenance`.
+- A grant can have `reason`, `trigger`, `approvedAt`, `endsAt`, `approvedBy`, `endReason` and `maintenance`. The `trigger` is `connect` when an SSH connection started the request. Such a grant has no `reason`.
 - `POST /grants/:id/approve` has the role `admin`. The body is `{unlock, minutes?}`. The field `minutes` is a number of at least 1. The hub cuts it to its maximum.
 - The answer is 200 with the grant. A grant that is not pending gets 409. A target with no pinned host key gets 409. A wrong unlock gets 403.
 - A target that waits for a re-wrap gets 409. A maintenance grant is in [Changed routes](#changed-routes).
@@ -285,19 +286,28 @@ The hub keeps the keys in a vault: each key is sealed to one vault key. Each unl
 A node serves its SSH routes under `/api/ssh`, with bearer token authentication. Only the hub calls them. They have no roles. A node without SSH grants answers 501 on the grant routes. The managed routes work on every node.
 
 - `GET /status` answers 200 `{ssh, dir, reason?}`. If the node has an `ssh` client, `ssh` is true. If the grant folder is ready, `dir` is true.
-- `POST /grants` starts an agent for a grant. The body has `grantId`, `instanceId`, `targetId`, `publicKey`, `address`, `port`, `account`, `hostKey` and `endsAt`. It can have `requestId`.
+- `POST /grants` starts an agent for a grant. The body has `grantId`, `instanceId`, `targetId`, `publicKey`, `address`, `port`, `account`, `hostKey` and `endsAt`. It can have `requestId` and `trigger`.
+- With `trigger: "connect"`, the node starts no agent and writes no files, because the agent of the instance uses the grant. The answer is then 200 `{}`.
 - The answer is 200 `{socket, config}`. A bad field gets 400. A grant that exists gets 409. A request that no session waits for gets 409.
 - `POST /requests/:requestId/reject` takes `{reason}` and answers 204. It ends the wait of a session. A bad `reason` gets 400.
-- `PUT /targets` takes `{targets}`, a list of `{id, account, address}`. The node lists these targets to its sessions. The answer is 204.
+- `PUT /targets` takes `{connectRequests, targets}`. A target is `{id, account, address, port?, publicKey?, hostKey?}`. The node lists these targets to its sessions. The answer is 204.
+- `connectRequests: true` says that the hub takes requests from an SSH connection. The node then offers each target with a `port`, a `publicKey` and a `hostKey` to a plain `ssh`. An old hub does not send these fields, and an old node ignores them.
 - `POST /grants/:id/probe` runs `ssh` with the configuration of the grant. The answer is 200 with the result. An unknown grant gets 404.
 - `DELETE /grants/:id` ends the agent of a grant and removes its files. The answer is 204.
-- `POST /sign-result` takes `{signId, signature}` or `{signId, error}`. The signature is 64 bytes in base64. The answer is 204. An unknown `signId` gets 404. A bad signature gets 400.
+- `POST /sign-result` takes `{signId, signature}` or `{signId, error, code?}`. The `code` is `grant-ended` when the hub refuses because the grant is over. The signature is 64 bytes in base64. The answer is 204. An unknown `signId` gets 404. A bad signature gets 400.
 - `POST /reset` ends every grant on the node. The answer is 204.
 - `POST /scan` takes `{address, port}`. The answer is 200 `{keys}`, a list of `{line, fingerprint}`. A bad field gets 400.
 - `GET /hostkey` answers 200 `{keys}` with the host key of the node.
 - `POST /authorize` takes `{account, systemType, line, keyFile?}`. It adds the key line to the key file of the account. The answer is 204. If the body has `keyFile`, the answer is 200 `{keyFile}`. For a `linux` target with a key file other than `authorized_keys`, the answer is 200 `{keyFile, sshdCheck}`. A root node first asks sshd for the list of the account. If the list does not name the file, the answer is 400. A node that is not root answers `skipped`.
 - `POST /deauthorize` takes `{account, systemType, id, key, keyFile?}`. It removes the key line. The answer is 200 `{result}` with `removed` or `not-found`.
 - Both managed routes answer 400 for a bad field or an account with no profile. If the script fails, they answer 500.
+
+The node sends its SSH requests to the hub as events on `GET /api/events`:
+
+- `ssh.request` has `{requestId, instanceId, targetId, minutes?, reason?, trigger?}`. With `trigger: "connect"`, an SSH connection started the request, and `minutes` and `reason` are missing.
+- `ssh.sign` has `{signId, grantId, keyBlob, data, flags, binding?}`. The `binding` is `{hostKey, sessionId, signature}`, each in base64. It proves which server the connection is for.
+- The hub signs only an SSH login for the account of the target with the key of the grant. If there is a `binding`, the login must also be for that connection to the pinned host. A grant with the trigger `connect` needs a `binding`.
+- `ssh.instance-off` has `{instanceId}`. The hub ends the grants of that instance.
 
 ## Sudo routes
 

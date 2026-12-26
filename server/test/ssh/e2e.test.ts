@@ -1,7 +1,7 @@
 // End to end proof of SSH delegation with a real sshd: the hub (in process), the local broker and agent, and the `ssh`
 // client of a session. Every path that the test writes is below one folder that `mkdtemp` made, and `HOME` of every child
 // process is a folder inside it, so the real `~/.ssh` and every real `authorized_keys` stay untouched.
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -24,6 +24,8 @@ import { sshService } from "../../src/dependency-injection/ssh";
 import { localSsh } from "../../src/dependency-injection/sshnode";
 import { startHub } from "../../src/hubmain";
 import type { Instance } from "../../src/instances/types";
+import type { LinuxSshParts } from "../../src/platform/linux/LinuxNodeSsh";
+import { SESSION_TEST } from "../../src/platform/linux/wiring";
 import { DEFAULT_ROLES } from "../../src/roles";
 import { GrantStore } from "../../src/ssh/hub/GrantStore";
 import { createRunner } from "../../src/ssh/hub/maintenance";
@@ -32,6 +34,8 @@ import { SshKeyStore } from "../../src/ssh/hub/SshKeyStore";
 import type { SshService } from "../../src/ssh/hub/SshService";
 import { SshVaultStore } from "../../src/ssh/hub/SshVaultStore";
 import { openWithRecovery, openWithX25519, VAULT_INFO } from "../../src/ssh/hub/wrap";
+import { ClientConfigFiles } from "../../src/ssh/node/ClientConfigFiles";
+import { checkConfig } from "../../src/ssh/node/commands";
 import { linuxInstallScript } from "../../src/ssh/provisioner";
 import { TargetStore } from "../../src/ssh/TargetStore";
 import { fakeLinuxSsh } from "../fakessh";
@@ -135,10 +139,10 @@ const canConnect = (port: number) =>
     });
   });
 
-/** Runs a command with the temporary HOME and no agent. It returns the exit code and the output. */
-async function run(command: string[]): Promise<{ code: number; output: string }> {
+/** Runs a command with the temporary HOME and no agent, plus `extra`. It returns the exit code and the output. */
+async function run(command: string[], extra: Record<string, string> = {}): Promise<{ code: number; output: string }> {
   const child = Bun.spawn(command, {
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home },
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, ...extra },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -151,13 +155,16 @@ async function run(command: string[]): Promise<{ code: number; output: string }>
   return { code, output: out + err };
 }
 
-/** Starts sshd in the foreground with a configuration, a host key and an `authorized_keys` file in the temporary folder. */
-async function startSshd(authorizedKeys: string): Promise<string> {
-  const keyFile = path.join(root, "sshd", "host_ed25519");
+/**
+ * Starts sshd in the foreground with a configuration, a host key and an `authorized_keys` file in the temporary folder.
+ * `port` makes it another server on the port of the last one: `keyName` then names its new host key.
+ */
+async function startSshd(authorizedKeys: string, keyName = "host_ed25519", port?: number): Promise<string> {
+  const keyFile = path.join(root, "sshd", keyName);
   mkdirSync(path.dirname(keyFile), { recursive: true });
   const made = await run([need(keygenPath), "-q", "-t", "ed25519", "-N", "", "-f", keyFile]);
   if (made.code !== 0) throw new Error(`ssh-keygen failed: ${made.output}`);
-  sshdPort = await freePort();
+  sshdPort = port ?? (await freePort());
   const configFile = path.join(root, "sshd", "sshd_config");
   writeFileSync(
     configFile,
@@ -173,6 +180,7 @@ async function startSshd(authorizedKeys: string): Promise<string> {
       "KbdInteractiveAuthentication no",
       "PubkeyAuthentication yes",
       "PermitRootLogin yes",
+      "Subsystem sftp internal-sftp",
       "LogLevel ERROR",
       "",
     ].join("\n"),
@@ -235,15 +243,134 @@ function filesBelow(dir: string): string[] {
   });
 }
 
-afterAll(async () => {
+/** Makes the temporary folder of a test, with a home in it. */
+function makeRoot(): void {
+  root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "rc-ssh-e2e-")));
+  home = path.join(root, "home");
+  mkdirSync(home);
+}
+
+/** Stops the hub and sshd and removes the folder of a test. */
+async function cleanUp(): Promise<void> {
   hubStop?.();
-  logMute?.mockRestore();
+  hubStop = undefined;
   sshd?.kill();
   await sshd?.exited;
+  sshd = undefined;
   if (root) rmSync(root, { recursive: true, force: true });
+  root = "";
+}
+
+/** A hub in this process, with one instance on the host `local`. `parts` replaces fakes of its SSH wiring. */
+async function startTestHub(parts: Partial<LinuxSshParts> = {}) {
+  const sshDir = path.join(root, "run-ssh");
+  const instance: Instance = {
+    id: INSTANCE_ID,
+    path: "/p",
+    name: "one",
+    state: "active",
+    startedAt: null,
+    settings: { createSession: true, spawnMode: "same-dir", sshRequests: true, sudoRequests: false },
+  };
+  const fake = {
+    list: () => Promise.resolve([instance]),
+    stop: () => Promise.resolve(),
+    trustFilter: () => Promise.resolve(() => false),
+  } as never;
+  const stateDir = path.join(root, "state");
+  const cfg = {
+    scope: "user",
+    unitDir: path.join(root, "units"),
+    serviceUser: "root",
+    serviceHome: home,
+    servicePath: "/bin",
+    claudeBin: "/bin/claude",
+    claudeRcArgs: [],
+    namePrefix: "",
+    mode: "hub",
+    stateDir,
+    name: "hub",
+    port: 0,
+    host: "127.0.0.1",
+    publicUrl: "https://rc.example.com",
+    roots: [root],
+    userAuth: {
+      mode: "oidc",
+      sessionSecret: "s3cret-s3cret-s3cret",
+      oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false },
+      roles: { ...DEFAULT_ROLES, defaultRole: "admin" },
+    },
+    hosts: [],
+  } as unknown as Config;
+  const hub = await startHub(cfg, {
+    driver: testDriver(
+      cfg,
+      { instances: () => fake, identityFor: undefined },
+      { ssh: (options) => fakeLinuxSsh(options, parts) },
+    ),
+    oidc: stubOidc,
+    sshDir,
+    deploySkill: noSkill,
+  });
+
+  hubStop = () => {
+    hub.stop();
+  };
+
+  const cookie = await mintSessionCookie(cfg, user, Date.now() + 3600_000);
+
+  const call = async (method: string, route: string, body?: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${hub.port}/api/ssh${route}`, {
+      method,
+      headers: { cookie, "content-type": "application/json" },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    const text = await response.text();
+    // The place that gives the parsed answer its type.
+    return { status: response.status, body: (text ? JSON.parse(text) : null) as Answer };
+  };
+
+  const grants = async () => {
+    const response = await fetch(`http://127.0.0.1:${hub.port}/api/ssh/grants`, { headers: { cookie } });
+    return (await response.json()) as Grant[];
+  };
+
+  return { call, grants, sshDir, stateDir };
+}
+
+type TestHub = Awaited<ReturnType<typeof startTestHub>>;
+
+/** Setup, node, target, key and host key pin. The target is still a draft: its line is not installed. */
+async function addTarget({ call }: TestHub, hostKey: string): Promise<{ recoveryCode: string; installLine: string }> {
+  const begun = await call("POST", "/unlock/slots/begin", { type: "passphrase", name: "test" });
+  expect(begun.status).toBe(200);
+  const setup = await call("POST", "/setup", { id: defined(begun.body.id), secret: unlock.secret });
+  expect(setup.status).toBe(200);
+  expect((await call("PUT", "/nodes/local", { enabled: true, sourceAddress: "127.0.0.1" })).status).toBe(200);
+  const added = await call("POST", "/targets", {
+    id: TARGET,
+    account: os.userInfo().username,
+    address: "127.0.0.1",
+    port: sshdPort,
+    systemType: "linux",
+    nodes: ["local"],
+  });
+  expect(added.status).toBe(201);
+  const key = await call("POST", `/targets/${TARGET}/key`);
+  expect(key.status).toBe(200);
+  expect((await call("POST", `/targets/${TARGET}/pin`, { hostKey })).status).toBe(200);
+
+  return { recoveryCode: defined(setup.body.recoveryCode), installLine: defined(key.body.installLine) };
+}
+
+afterAll(async () => {
+  logMute?.mockRestore();
+  await cleanUp();
 });
 
 describe("SSH delegation with a real sshd", () => {
+  afterEach(cleanUp);
+
   beforeAll(() => {
     // The hub writes audit lines with console.log: they would fill the test output.
     logMute = spyOn(console, "log").mockImplementation(() => {});
@@ -252,100 +379,15 @@ describe("SSH delegation with a real sshd", () => {
   test.skipIf(missing)(
     "a session signs through the local agent while a grant is active and fails after revoke",
     async () => {
-      root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "rc-ssh-e2e-")));
-      home = path.join(root, "home");
-      mkdirSync(home);
+      makeRoot();
       const authorizedKeys = path.join(root, "sshd", "authorized_keys");
       const hostKey = await startSshd(authorizedKeys);
       writeFileSync(authorizedKeys, "");
-
-      const sshDir = path.join(root, "run-ssh");
-      const instance: Instance = {
-        id: INSTANCE_ID,
-        path: "/p",
-        name: "one",
-        state: "active",
-        startedAt: null,
-        settings: { createSession: true, spawnMode: "same-dir", sshRequests: true, sudoRequests: false },
-      };
-      const fake = {
-        list: () => Promise.resolve([instance]),
-        stop: () => Promise.resolve(),
-        trustFilter: () => Promise.resolve(() => false),
-      } as never;
-      const stateDir = path.join(root, "state");
-      const cfg = {
-        scope: "user",
-        unitDir: path.join(root, "units"),
-        serviceUser: "root",
-        serviceHome: home,
-        servicePath: "/bin",
-        claudeBin: "/bin/claude",
-        claudeRcArgs: [],
-        namePrefix: "",
-        mode: "hub",
-        stateDir,
-        name: "hub",
-        port: 0,
-        host: "127.0.0.1",
-        publicUrl: "https://rc.example.com",
-        roots: [root],
-        userAuth: {
-          mode: "oidc",
-          sessionSecret: "s3cret-s3cret-s3cret",
-          oidc: { issuer: "https://idp", clientId: "c", clientSecret: "s", allowInsecure: false },
-          roles: { ...DEFAULT_ROLES, defaultRole: "admin" },
-        },
-        hosts: [],
-      } as unknown as Config;
-      const hub = await startHub(cfg, {
-        driver: testDriver(cfg, { instances: () => fake, identityFor: undefined }),
-        oidc: stubOidc,
-        sshDir,
-        deploySkill: noSkill,
-      });
-
-      hubStop = () => {
-        hub.stop();
-      };
-
-      const cookie = await mintSessionCookie(cfg, user, Date.now() + 3600_000);
-
-      const call = async (method: string, route: string, body?: unknown) => {
-        const response = await fetch(`http://127.0.0.1:${hub.port}/api/ssh${route}`, {
-          method,
-          headers: { cookie, "content-type": "application/json" },
-          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        });
-        const text = await response.text();
-        // The place that gives the parsed answer its type.
-        return { status: response.status, body: (text ? JSON.parse(text) : null) as Answer };
-      };
-
-      const grants = async () => {
-        const response = await fetch(`http://127.0.0.1:${hub.port}/api/ssh/grants`, { headers: { cookie } });
-        return (await response.json()) as Grant[];
-      };
+      const hub = await startTestHub();
+      const { call, grants, sshDir, stateDir } = hub;
 
       // Setup, node, target, key, host key pin, install line, test.
-      const begun = await call("POST", "/unlock/slots/begin", { type: "passphrase", name: "test" });
-      expect(begun.status).toBe(200);
-      const setup = await call("POST", "/setup", { id: defined(begun.body.id), secret: unlock.secret });
-      expect(setup.status).toBe(200);
-      const recoveryCode = defined(setup.body.recoveryCode);
-      expect((await call("PUT", "/nodes/local", { enabled: true, sourceAddress: "127.0.0.1" })).status).toBe(200);
-      const added = await call("POST", "/targets", {
-        id: TARGET,
-        account: os.userInfo().username,
-        address: "127.0.0.1",
-        port: sshdPort,
-        systemType: "linux",
-        nodes: ["local"],
-      });
-      expect(added.status).toBe(201);
-      const key = await call("POST", `/targets/${TARGET}/key`);
-      expect(key.status).toBe(200);
-      expect((await call("POST", `/targets/${TARGET}/pin`, { hostKey })).status).toBe(200);
+      const { recoveryCode, installLine } = await addTarget(hub, hostKey);
 
       // The own default keys of the account that runs the probe are authorized, but the install line is missing: the
       // test must fail, because the probe offers only the key of the grant. The keys are only read, never written.
@@ -355,7 +397,7 @@ describe("SSH delegation with a real sshd", () => {
       expect(withoutLine.body.ok).toBe(false);
       expect((await call("GET", `/targets/${TARGET}`)).body.state).toBe("draft");
 
-      writeFileSync(authorizedKeys, `${defined(key.body.installLine)}\n`);
+      writeFileSync(authorizedKeys, `${installLine}\n`);
       const tested = await call("POST", `/targets/${TARGET}/test`, { node: "local", unlock });
       expect(tested.status).toBe(200);
       expect(tested.body).toMatchObject({ ok: true });
@@ -440,6 +482,149 @@ describe("SSH delegation with a real sshd", () => {
         for (const form of forms) expect({ file, found: text.includes(form) }).toEqual({ file, found: false });
         expect({ file, found: raw.includes(seed) }).toEqual({ file, found: false });
       }
+    },
+    30_000,
+  );
+});
+
+describe("a plain ssh with a real sshd", () => {
+  beforeAll(() => {
+    logMute = spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(cleanUp);
+
+  /** The entries of the real `~/.ssh`, with their change times. */
+  const realFolder = () => {
+    const folder = path.join(os.userInfo().homedir, ".ssh");
+    if (!existsSync(folder)) return [];
+    return ["", ...readdirSync(folder)].map((name) => [name, statSync(path.join(folder, name)).ctimeMs]);
+  };
+
+  /** The hub, sshd and a `ready` target, with the ssh config of the node in the temporary home. */
+  async function readyTarget() {
+    makeRoot();
+    const sshFolder = path.join(home, ".ssh");
+    mkdirSync(sshFolder, { mode: 0o700 });
+    const authorizedKeys = path.join(root, "sshd", "authorized_keys");
+    const hostKey = await startSshd(authorizedKeys);
+    const logged: string[] = [];
+    const clientConfig = new ClientConfigFiles({
+      sshFolder,
+      owner: path.join(root, "state"),
+      sessionTest: SESSION_TEST,
+      check: checkConfig,
+      log: (line) => void logged.push(line),
+    });
+    const hub = await startTestHub({ clientConfig });
+    const { call, grants } = hub;
+    const { installLine } = await addTarget(hub, hostKey);
+    writeFileSync(authorizedKeys, `${installLine}\n`);
+    expect((await call("POST", `/targets/${TARGET}/test`, { node: "local", unlock })).body).toMatchObject({ ok: true });
+    const config = path.join(sshFolder, "config.claude-rc");
+    await until(() => existsSync(config), "the included file");
+
+    // As in a session: the unit of the instance sets the variable.
+    const session = { CLAUDE_RC_SSH_AGENT: path.join(hub.sshDir, INSTANCE_ID, "agent.sock") };
+    const pending = async () => (await grants()).filter((item) => item.state === "pending");
+
+    return {
+      ...hub,
+      authorizedKeys,
+      logged,
+      pending,
+      ssh: (...args: string[]) =>
+        run([need(sshPath), "-F", config, "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ...args], session),
+      scp: (...args: string[]) => run([need(Bun.which("scp")), "-F", config, "-o", "BatchMode=yes", ...args], session),
+      /** Waits for the one request, and gives its id. */
+      asked: async () => {
+        await until(async () => (await pending()).length > 0, "a request");
+        const open = await pending();
+        expect(open).toHaveLength(1);
+        return open[0].id;
+      },
+      approve: async (id: string) => {
+        expect((await call("POST", `/grants/${id}/approve`, { unlock, minutes: 5 })).status).toBe(200);
+      },
+    };
+  }
+
+  test.skipIf(missing || !Bun.which("scp"))(
+    "the first login waits for the approval, later ones use the grant, and after a revoke the next one asks again",
+    async () => {
+      const before = realFolder();
+      const { ssh, scp, asked, approve, pending, grants, call, logged } = await readyTarget();
+      const login = `${os.userInfo().username}@127.0.0.1`;
+
+      let settled = false;
+      const first = ssh(TARGET, "true").finally(() => (settled = true));
+      const id = await asked();
+      await Bun.sleep(100);
+      expect(settled).toBe(false);
+      await approve(id);
+      expect(await first).toEqual({ code: 0, output: "" });
+
+      const known = (await grants()).length;
+      expect(await ssh(TARGET, "echo again")).toEqual({ code: 0, output: "again\n" });
+      expect(await ssh(login, "echo address")).toEqual({ code: 0, output: "address\n" });
+      const source = path.join(root, "source.txt");
+      const copy = path.join(root, "copy.txt");
+      writeFileSync(source, "copied");
+      expect((await scp(source, `${TARGET}:${copy}`)).code).toBe(0);
+      expect(readFileSync(copy, "utf8")).toBe("copied");
+      expect(await grants()).toHaveLength(known);
+
+      expect((await call("POST", `/grants/${id}/revoke`)).status).toBe(200);
+      const denied = ssh(TARGET, "true");
+      expect((await call("POST", `/grants/${await asked()}/deny`)).status).toBe(200);
+      expect((await denied).code).not.toBe(0);
+      expect(await pending()).toEqual([]);
+
+      expect(logged).toEqual([]);
+      expect(realFolder()).toEqual(before);
+    },
+    30_000,
+  );
+
+  test.skipIf(missing)(
+    "a grant of an explicit request works through ssh -F with its own file, and a plain ssh uses it too",
+    async () => {
+      const { ssh, asked, approve, grants, sshDir } = await readyTarget();
+      const answer = talk(path.join(sshDir, INSTANCE_ID, "control.sock"), `{"op":"request","targetId":"${TARGET}"}\n`);
+      await approve(await asked());
+      const sshConfig = defined((await answer).config);
+      const known = (await grants()).length;
+      const own = await run([need(sshPath), "-F", sshConfig, "-o", "BatchMode=yes", TARGET, "echo own"]);
+      expect(own).toEqual({ code: 0, output: "own\n" });
+      expect(await ssh(TARGET, "echo plain")).toEqual({ code: 0, output: "plain\n" });
+      expect(await grants()).toHaveLength(known);
+    },
+    30_000,
+  );
+
+  test.skipIf(missing)(
+    "a server with another host key gets no signature and makes no request",
+    async () => {
+      const { ssh, authorizedKeys, grants } = await readyTarget();
+      const known = (await grants()).length;
+      sshd?.kill();
+      await sshd?.exited;
+      await startSshd(authorizedKeys, "host_other", sshdPort);
+
+      const refused = await ssh(TARGET, "true");
+      expect(refused.code).not.toBe(0);
+      expect(refused.output).toContain("Host key verification failed");
+      // A session can turn off the check of ssh. Then the agent still has no key for this server.
+      const unchecked = await ssh(
+        "-o",
+        "StrictHostKeyChecking=no",
+        "-o",
+        "UserKnownHostsFile=/dev/null",
+        TARGET,
+        "true",
+      );
+      expect(unchecked.code).not.toBe(0);
+      expect(unchecked.output).toContain("Permission denied");
+      expect(await grants()).toHaveLength(known);
     },
     30_000,
   );

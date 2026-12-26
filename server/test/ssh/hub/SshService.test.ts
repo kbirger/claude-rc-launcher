@@ -17,12 +17,15 @@ import type { Target } from "../../../src/ssh/TargetStore";
 import { noMaintenanceSsh } from "../../fakemachine";
 import { fakeTimers } from "../../faketimers";
 import { rejection } from "../../support";
+import { bindingOf, ed25519HostKey, HOST_BOUND, pinnedLine, PLAIN, sessionIdOf, userauth } from "../loginvectors";
+import type { LoginFields } from "../loginvectors";
 import { memoryKeys, setUpVault } from "../vaultkeys";
 import { fakeRunner } from "./fakerunner";
 
 const unlock: UnlockSecret = { method: "passphrase", secret: new TextEncoder().encode("correct horse") };
 const wrong: UnlockSecret = { method: "passphrase", secret: new TextEncoder().encode("wrong") };
-const HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKeyHostKeyHostKeyHostKeyHostKeyHostKeyHost";
+const HOST = ed25519HostKey();
+const HOST_KEY = pinnedLine(HOST);
 
 interface Call {
   method: string;
@@ -379,10 +382,48 @@ describe("SshService approve", () => {
   });
 });
 
+/** The target `nas` as the hub sends it to a node. */
+const sentNas = (keys: SshKeys) => ({
+  id: "nas",
+  account: "root",
+  address: "10.0.0.5",
+  port: 2222,
+  publicKey: keys.publicLine("nas").split(" ")[1],
+  hostKey: HOST_KEY,
+});
+
+/** The data of a login as `root` on the connection of `bindingOf(HOST)`. */
+const login = (keyBlob: Uint8Array, extra: Partial<LoginFields> = {}) =>
+  userauth({
+    sessionId: sessionIdOf(1),
+    code: 50,
+    user: "root",
+    service: "ssh-connection",
+    method: PLAIN,
+    signed: 1,
+    algorithm: "ssh-ed25519",
+    keyBlob,
+    ...extra,
+  });
+
+/** A binding as a node sends it: each part in base64. */
+const wireBinding = (host = HOST, sessionId = sessionIdOf(1)) => {
+  const { hostKey, sessionId: id, signature } = bindingOf(host, sessionId);
+  const text = (value: Uint8Array) => Buffer.from(value).toString("base64");
+  return { hostKey: text(hostKey), sessionId: text(id), signature: text(signature) };
+};
+
+interface SignAnswer {
+  signId: string;
+  signature?: string;
+  error?: string;
+  code?: string;
+}
+
 describe("SshService sign", () => {
-  async function active() {
+  async function active(extra: Record<string, unknown> = {}) {
     const ctx = await setup();
-    ctx.service.onNodeEvent("node1", "ssh.request", request());
+    ctx.service.onNodeEvent("node1", "ssh.request", request(extra));
     await flush();
     const grant = ctx.grants.list()[0];
     await ctx.service.approve(grant.id, "alice", unlock);
@@ -401,7 +442,7 @@ describe("SshService sign", () => {
 
   test("an ssh.sign event for an active grant calls sign-result with a signature", async () => {
     const { service, grant, key, node } = await active();
-    const data = new TextEncoder().encode("to be signed");
+    const data = login(key.publicBlob);
     service.onNodeEvent("node1", "ssh.sign", signEvent(grant.id, key.publicBlob, data));
     await flush();
     expect(node.paths()).toEqual(["POST /api/ssh/sign-result"]);
@@ -442,6 +483,129 @@ describe("SshService sign", () => {
     const body = other.calls[0].json as { signature?: string; error?: string };
     expect(body.signature).toBeUndefined();
     expect(body.error).toBeTruthy();
+    // The node learns nothing about the grant of another node, also not that it ended.
+    expect(body).not.toHaveProperty("code");
+  });
+
+  type Active = Awaited<ReturnType<typeof active>>;
+
+  /** The answer to one sign request of node1. */
+  async function answerTo(ctx: Active, grantId: string, data: Uint8Array, binding?: unknown): Promise<SignAnswer> {
+    ctx.node.calls.length = 0;
+    const event = signEvent(grantId, ctx.key.publicBlob, data);
+    ctx.service.onNodeEvent("node1", "ssh.sign", { ...event, ...(binding === undefined ? {} : { binding }) });
+    await flush();
+    // The end of a grant also calls the node, so the answer is not always the first call.
+    return ctx.node.calls.find((call) => call.path === "/api/ssh/sign-result")?.json as SignAnswer;
+  }
+
+  async function testGrant(ctx: Active): Promise<Grant> {
+    const grant = ctx.grants.request({ nodeId: "node1", instanceId: "test", targetId: "nas", test: true });
+    return ctx.service.approve(grant.id, "alice", unlock);
+  }
+
+  test("only a login for the account of the target is signed, on every kind of grant", async () => {
+    const ctx = await active();
+    const connect = await active({ trigger: "connect" });
+    const blob = ctx.key.publicBlob;
+    expect((await answerTo(ctx, ctx.grant.id, login(blob, { user: "admin" }))).error).toBe(
+      "the login is for another account",
+    );
+    const probe = await testGrant(ctx);
+    const text = new TextEncoder().encode("a file");
+    expect(await answerTo(ctx, probe.id, text)).toEqual({
+      signId: "sign1",
+      error: "the data to sign is not an SSH login",
+    });
+    expect(await answerTo(ctx, probe.id, login(blob))).toHaveProperty("signature");
+    expect((await answerTo(connect, connect.grant.id, text, wireBinding())).error).toBe(
+      "the data to sign is not an SSH login",
+    );
+  });
+
+  test("a grant from a connection signs only with a binding to the pinned host", async () => {
+    const ctx = await active({ trigger: "connect" });
+    const data = login(ctx.key.publicBlob, { method: HOST_BOUND, hostKey: HOST.blob });
+    expect(await answerTo(ctx, ctx.grant.id, data)).toEqual({
+      signId: "sign1",
+      error: "the sign request has no host binding",
+    });
+    expect((await answerTo(ctx, ctx.grant.id, data, wireBinding(ed25519HostKey()))).error).toBe(
+      "the connection is to another host key",
+    );
+    expect((await answerTo(ctx, ctx.grant.id, data, wireBinding(HOST, sessionIdOf(2)))).error).toBe(
+      "the login is for another connection",
+    );
+    expect(await answerTo(ctx, ctx.grant.id, data, wireBinding())).toHaveProperty("signature");
+  });
+
+  test("a binding on an explicit grant is checked too, and a malformed one is refused", async () => {
+    const ctx = await active();
+    const data = login(ctx.key.publicBlob);
+    expect((await answerTo(ctx, ctx.grant.id, data, wireBinding(ed25519HostKey()))).error).toBe(
+      "the connection is to another host key",
+    );
+    expect((await answerTo(ctx, ctx.grant.id, data, { hostKey: 5 })).error).toBe("the sign request is not valid");
+    expect(await answerTo(ctx, ctx.grant.id, data, wireBinding())).toHaveProperty("signature");
+  });
+
+  test("an ended or unknown grant answers with the code grant-ended before any login text", async () => {
+    const ctx = await active();
+    const text = new TextEncoder().encode("a file");
+    expect(await answerTo(ctx, "nope", text)).toEqual({ signId: "sign1", error: "no such grant", code: "grant-ended" });
+    // The time of the grant is over, and its timer has not fired yet.
+    const endsAt = ctx.grants.get(ctx.grant.id)?.endsAt ?? 0;
+
+    ctx.timers.now = () => endsAt;
+
+    const ended = { signId: "sign1", error: "grant is ended", code: "grant-ended" };
+    expect(await answerTo(ctx, ctx.grant.id, text)).toEqual(ended);
+    expect(ctx.grants.get(ctx.grant.id)?.endReason).toBe("expired");
+  });
+
+  test("a refused login writes one audit line without the data", async () => {
+    const ctx = await active();
+    ctx.audit.length = 0;
+    const data = login(ctx.key.publicBlob, { user: "admin" });
+    await answerTo(ctx, ctx.grant.id, data);
+    expect(ctx.audit).toEqual([
+      `audit ssh grant=${ctx.grant.id} event=sign-refused node=node1 target=nas by=node1 reason="the login is for another account"`,
+    ]);
+  });
+
+  test("a target without a pinned host key gets no signature", async () => {
+    const ctx = await active();
+    const target = ctx.targets.get("nas");
+
+    ctx.targets.get = () => (target ? { ...target, hostKey: undefined } : undefined);
+
+    expect((await answerTo(ctx, ctx.grant.id, login(ctx.key.publicBlob))).error).toBe(
+      "the host key of the target is not pinned",
+    );
+  });
+});
+
+describe("SshService requests from a connection", () => {
+  test("the grant keeps the trigger, and the node may answer the approval with an empty object", async () => {
+    const ctx = await setup({ nodes: { node1: fakeNode({ "POST /api/ssh/grants": { status: 200, body: {} } }) } });
+    ctx.service.onNodeEvent("node1", "ssh.request", request({ trigger: "connect" }));
+    await flush();
+    const [grant] = ctx.grants.list();
+    expect(grant).toMatchObject({ trigger: "connect", minutes: 60, state: "pending" });
+    expect(await ctx.service.approve(grant.id, "alice", unlock)).toMatchObject({ state: "active" });
+    // The node reads the trigger, so that it starts no agent and writes no files for this grant.
+    expect(ctx.node.calls[0]).toMatchObject({
+      path: "/api/ssh/grants",
+      json: { requestId: "req1", trigger: "connect" },
+    });
+  });
+
+  test("a request with another trigger is dropped", async () => {
+    const { service, grants, audit } = await setup();
+    service.onNodeEvent("node1", "ssh.request", request({ trigger: "other" }));
+    await flush();
+    expect(grants.list()).toHaveLength(0);
+    expect(audit).toEqual(["audit ssh dropped request node=node1 bad event"]);
   });
 });
 
@@ -482,9 +646,50 @@ describe("SshService node presence", () => {
     await ctx.service.onNodeOnline("node1");
     expect(ctx.node.paths()).toEqual(["POST /api/ssh/reset", "PUT /api/ssh/targets"]);
     expect(ctx.node.calls[1].json).toEqual({
+      connectRequests: true,
       // "pi" is a draft: only a target that passed its test can be requested.
-      targets: [{ id: "nas", account: "root", address: "10.0.0.5" }],
+      targets: [sentNas(ctx.keys)],
     });
+  });
+
+  test("a target without a key or without a pinned host key goes out with its name only", async () => {
+    const ctx = await setup();
+
+    for (const id of ["nokey", "nohost"]) {
+      await ctx.targets.add({
+        id,
+        address: "x.lan",
+        port: 22,
+        account: "a",
+        systemType: "linux",
+        nodes: ["node1"],
+      });
+      await ctx.targets.setState(id, "ready");
+    }
+
+    await ctx.targets.setHostKey("nokey", HOST_KEY);
+    await ctx.keys.create("nohost");
+    await ctx.service.pushTargets("node1");
+    expect(ctx.node.calls[0].json).toEqual({
+      connectRequests: true,
+      targets: [
+        sentNas(ctx.keys),
+        { id: "nokey", account: "a", address: "x.lan" },
+        { id: "nohost", account: "a", address: "x.lan" },
+      ],
+    });
+  });
+
+  test("onNodeOnline ends the waiting requests of connections of that node only", async () => {
+    const ctx = await setup();
+    const input = { instanceId: "i1", targetId: "nas" };
+    const connect = ctx.grants.request({ ...input, nodeId: "node1", requestId: "c1", trigger: "connect" });
+    const explicit = ctx.grants.request({ ...input, nodeId: "node1", requestId: "e1" });
+    const elsewhere = ctx.grants.request({ ...input, nodeId: "node2", requestId: "c2", trigger: "connect" });
+    await ctx.service.onNodeOnline("node1");
+    expect(ctx.grants.get(connect.id)).toMatchObject({ state: "ended", endReason: "node-lost" });
+    expect(ctx.grants.get(explicit.id)?.state).toBe("pending");
+    expect(ctx.grants.get(elsewhere.id)?.state).toBe("pending");
   });
 
   test("onNodeOnline does not throw when the node is gone, and audits it", async () => {
@@ -670,14 +875,14 @@ describe("SshService managed targets", () => {
     return { ...ctx, host };
   }
 
-  test("pinManaged stores the host key from GET /ssh/hostkey", async () => {
+  test("readManagedHostKeys gives the keys from GET /ssh/hostkey and stores nothing", async () => {
     const line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPinnedPinnedPinnedPinnedPinnedPinnedPinned";
     const { service, targets, host } = await managed({
       "GET /api/ssh/hostkey": { status: 200, body: { keys: [{ line, fingerprint: "SHA256:abc" }] } },
     });
-    const keys = await service.pinManaged("pve");
+    const keys = await service.readManagedHostKeys("pve");
     expect(keys).toEqual([{ line, fingerprint: "SHA256:abc" }]);
-    expect(targets.get("pve")?.hostKey).toBe(line);
+    expect(targets.get("pve")).not.toHaveProperty("hostKey");
     expect(host.paths()).toEqual(["GET /api/ssh/hostkey"]);
   });
 
@@ -888,10 +1093,10 @@ describe("SshService managed targets", () => {
     expect(host.calls).toHaveLength(0);
   });
 
-  test("pinManaged and authorizeManaged on an external target throw 409", async () => {
+  test("readManagedHostKeys and authorizeManaged on an external target throw 409", async () => {
     const { service } = await setup();
 
-    for (const run of [() => service.pinManaged("nas"), () => service.authorizeManaged("nas")]) {
+    for (const run of [() => service.readManagedHostKeys("nas"), () => service.authorizeManaged("nas")]) {
       const error = await run().then(
         () => undefined,
         (caught: unknown) => caught,
@@ -1071,11 +1276,11 @@ describe("SshService drafts and source addresses", () => {
       state: "draft",
     });
     await ctx.service.pushTargets("node1");
-    expect(ctx.node.calls[0]?.json).toEqual({ targets: [] });
+    expect(ctx.node.calls[0]?.json).toEqual({ connectRequests: true, targets: [] });
     expect(await ctx.service.test("nas", "node1", "alice", unlock)).toEqual({ ok: true });
     await flush();
     const pushes = ctx.node.calls.filter((call) => call.method === "PUT");
-    expect(pushes.at(-1)?.json).toEqual({ targets: [{ id: "nas", account: "root", address: "10.0.0.5" }] });
+    expect(pushes.at(-1)?.json).toEqual({ connectRequests: true, targets: [sentNas(ctx.keys)] });
   });
 
   test("a failed reject reply of a refused request is audited", async () => {
@@ -1808,6 +2013,37 @@ describe("SshService maintenance commit, changed and the sign cap", () => {
     expect(
       audit.filter((line) => line.includes(" event=sign-refused ") && line.endsWith(" reason=run-cap")),
     ).toHaveLength(1);
+  });
+
+  test("a refused login takes no run of a maintenance grant", async () => {
+    const { service, keys, local } = await maintenanceSetup();
+    const keyBlob = blobOf(keys);
+    const grant = service.requestMaintenance({ targetId: "nas", action: "uninstall", by: "admin" });
+    const answers: SignAnswer[] = [];
+
+    const ask = async (user: string) => {
+      service.onNodeEvent("local", "ssh.sign", {
+        signId: user,
+        grantId: grant.id,
+        keyBlob: Buffer.from(keyBlob).toString("base64"),
+        data: Buffer.from(login(keyBlob, { user })).toString("base64"),
+        flags: 0,
+      });
+      await flush();
+      answers.push(local.calls.at(-1)?.json as SignAnswer);
+    };
+
+    await service.approve(grant.id, "admin", unlock, {
+      commit: async () => {
+        await ask("root");
+        await ask("u");
+        await ask("u");
+      },
+    });
+    expect(answers[0].error).toBe("the login is for another account");
+    expect(answers[1]).toHaveProperty("signature");
+    expect(answers[2].error).toBe("the grant has no run left");
+    expect(answers[2]).not.toHaveProperty("code");
   });
 
   test("a pending maintenance grant whose target went away ends at approve", async () => {

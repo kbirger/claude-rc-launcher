@@ -1,4 +1,4 @@
-import { SshBroker, serialSync, withSync } from "../../ssh";
+import { GrantTable, PendingSigns, SshBroker, serialSync, withSync } from "../../ssh";
 import type { AgentTransport, NodeSsh, SshManagedRoutes, SshNodeOptions } from "../../ssh";
 import { SUDO_SKILL_DIR, SudoBroker } from "../../sudo";
 import type { WindowsSshOptions, WinSshParts } from "./ssh";
@@ -37,6 +37,8 @@ function allowOfEach(list: ListedInstance[]): Map<string, InstanceAllow> {
  */
 export class WinSshNode {
   private readonly broker: SshBroker;
+  private readonly grants = new GrantTable();
+  private readonly signs: PendingSigns;
   private readonly sudoBroker: SudoBroker;
   private readonly transports: { control: () => AgentTransport; agent: (grantId: string) => AgentTransport };
   private readonly control: WinSshControl;
@@ -55,6 +57,7 @@ export class WinSshNode {
     private readonly sshManaged: SshManagedRoutes,
   ) {
     this.broker = new SshBroker({ events: options.events });
+    this.signs = new PendingSigns(options.events);
     this.sudoBroker = new SudoBroker({ events: options.events });
     this.transports = parts.transports(() => this.sid());
     this.control = new WinSshControl({
@@ -187,13 +190,14 @@ export class WinSshNode {
   }
 
   private grantOptions(): SshNodeOptions {
-    const { dir, events } = this.options;
+    const { dir } = this.options;
     const sid = () => this.sid();
 
     return {
       dir,
-      events,
       broker: this.broker,
+      grants: this.grants,
+      signs: this.signs,
       grantPlatform: new WindowsGrantPlatform(dir, {
         get sid() {
           return sid();

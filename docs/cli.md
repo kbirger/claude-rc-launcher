@@ -193,6 +193,8 @@ claude-rc ssh request slon --minutes 30 --reason "read logs"
 
 `ssh request` waits for the owner. A grant lasts 60 minutes by default and 480 minutes at most. The command prints `waiting for approval` first. After the owner approves, it prints the line `approved` and the line `access ends at <time>`. Then it prints the path of the socket, the path of the SSH configuration file and the command `ssh -F <config> <target>`. A request that nobody answers fails after 10 minutes.
 
+On a Linux node, a session often needs no `ssh request`. A plain `ssh <target>` asks for access by itself, when the variable `CLAUDE_RC_SSH_AGENT` is set and the ssh config of the node is in place. Use `ssh request` to give a reason first, on a Windows node, and for an SSH client that is not OpenSSH 8.9 or newer. Read [Access on the first connection](ssh-delegation.md#access-on-the-first-connection).
+
 The command `ssh target add` runs on your own machine, with the saved login. It needs the `admin` role. It has two forms. An external target does not run the launcher, and the command needs `--address` and `--identity`:
 
 ```sh

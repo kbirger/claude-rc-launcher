@@ -703,7 +703,10 @@ describe("targets", () => {
     await flush();
     expect(node1.paths()).toContain(`DELETE /api/ssh/grants/${grant.id}`);
     // The pushed list holds no disabled target.
-    expect(node1.calls.filter((item) => item.method === "PUT").at(-1)?.json).toEqual({ targets: [] });
+    expect(node1.calls.filter((item) => item.method === "PUT").at(-1)?.json).toEqual({
+      connectRequests: true,
+      targets: [],
+    });
     expect((await call("PATCH", "/targets/nas", "admin", { state: "ready" })).status).toBe(400);
     expect((await call("PATCH", "/targets/nope", "admin", { state: "draft" })).status).toBe(404);
   });
@@ -746,7 +749,10 @@ describe("targets", () => {
     expect((await call("GET", "/targets/nas")).status).toBe(404);
     expect((await call("GET", "/targets")).text).toBe("[]");
     expect((await call("GET", "/targets/nas/salt")).status).toBe(404);
-    expect(node1.calls.filter((item) => item.method === "PUT").at(-1)?.json).toEqual({ targets: [] });
+    expect(node1.calls.filter((item) => item.method === "PUT").at(-1)?.json).toEqual({
+      connectRequests: true,
+      targets: [],
+    });
     expect([...node1.paths(), ...node2.paths()].filter((path) => path.includes("deauthorize"))).toEqual([]);
   });
 
@@ -917,10 +923,14 @@ describe("targets", () => {
       nodes: ["node1"],
     });
     // A new target is a draft: the node is told, but a draft is not requestable, so the list is empty.
-    expect(node1.calls.at(-1)).toEqual({ method: "PUT", path: "/api/ssh/targets", json: { targets: [] } });
+    expect(node1.calls.at(-1)).toEqual({
+      method: "PUT",
+      path: "/api/ssh/targets",
+      json: { connectRequests: true, targets: [] },
+    });
     expect(node2.calls).toHaveLength(1);
     await call("PATCH", "/targets/nas", "admin", { state: "disabled" });
-    expect(node1.calls.at(-1)?.json).toEqual({ targets: [] });
+    expect(node1.calls.at(-1)?.json).toEqual({ connectRequests: true, targets: [] });
     expect(node1.calls).toHaveLength(2);
   });
 
@@ -972,6 +982,19 @@ describe("host key and install", () => {
 
     expect((await call("POST", "/targets/nas/pin", "admin", { hostKey: "ssh-ed25519 AAAAC3Nza+/=" })).status).toBe(200);
     expect(targets.get("nas")?.hostKey).toBe("ssh-ed25519 AAAAC3Nza+/=");
+  });
+
+  test("a pin of another host key ends the waiting request and pushes the new key", async () => {
+    const { call, grants, node1, readyTarget, request } = await setup();
+    await readyTarget();
+    const grant = await request();
+    const hostKey = "ssh-ed25519 AAAAC3Nza+/=";
+    const pinned = await call("POST", "/targets/nas/pin", "admin", { hostKey });
+    expect(pinned).toMatchObject({ status: 200, body: { id: "nas", hostKey } });
+    expect(grants.get(grant.id)?.state).toBe("ended");
+    expect(node1.calls.filter((item) => item.method === "PUT").at(-1)?.json).toMatchObject({
+      targets: [{ id: "nas", hostKey }],
+    });
   });
 
   test("pin-managed pins the first key of the node, and a node failure is 502", async () => {
@@ -1109,6 +1132,13 @@ describe("grants", () => {
       ["id", "instanceId", "minutes", "nodeId", "requestedAt", "state", "targetId", "test"].sort(),
     );
     expect(items[0]).toMatchObject({ id: grant.id, nodeId: "node1", instanceId: "inst1", state: "pending" });
+  });
+
+  test("GET /grants shows the trigger of a request from a connection", async () => {
+    const { call, grants, readyTarget } = await setup();
+    await readyTarget();
+    grants.request({ nodeId: "node1", instanceId: "inst1", targetId: "nas", trigger: "connect" });
+    expect((await call("GET", "/grants")).body).toMatchObject([{ trigger: "connect" }]);
   });
 
   test("GET /grants shows the maintenance field with plain lists only", async () => {
@@ -1774,8 +1804,10 @@ describe("PATCH /targets/:id changes the nodes", () => {
   test("the old and the new nodes get the target list, and the target is on the new node only after the change", async () => {
     const { call, node1, node2 } = await made("external");
     expect((await call("PATCH", "/targets/nas", "admin", { nodes: ["node2"] })).status).toBe(200);
-    expect(puts(node1)).toEqual([{ targets: [] }]);
-    expect(puts(node2)).toEqual([{ targets: [{ id: "nas", account: "root", address: "10.0.0.5" }] }]);
+    expect(puts(node1)).toEqual([{ connectRequests: true, targets: [] }]);
+    expect(puts(node2)).toMatchObject([
+      { connectRequests: true, targets: [{ id: "nas", account: "root", address: "10.0.0.5" }] },
+    ]);
   });
 
   test("a node that cannot be reached does not undo the change, and the answer says pushed is false", async () => {

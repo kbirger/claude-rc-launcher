@@ -6,6 +6,11 @@ export interface TargetSummary {
   id: string;
   account: string;
   address: string;
+  /**
+   * What a login without a request needs: the port, the public key blob of the target and its pinned host key as a
+   * `<type> <base64>` line. Missing when the hub does not take requests from a connection.
+   */
+  connect?: { port: number; publicBlob: Uint8Array; hostKey: string };
 }
 
 export interface AccessResult {
@@ -16,36 +21,80 @@ export interface AccessResult {
   ssh?: string;
 }
 
+/** The instance that asks, and the target that it asks for. */
+export interface AccessPair {
+  instanceId: string;
+  targetId: string;
+}
+
 interface Waiter<T> {
   resolve: (value: T) => void;
   reject: (error: Error) => void;
-  timer?: ReturnType<typeof setTimeout>;
 }
 
-/** The requests of the node CLI for access to a target. Each one waits for the answer of the hub. */
+/** One request to the hub, and everything that waits for its answer. */
+interface WaitingRequest extends AccessPair {
+  /** The call of the node CLI that made the request. Missing when an SSH connection made it. */
+  access?: Waiter<AccessResult>;
+  /** The logins that wait for the same access. */
+  logins: Waiter<void>[];
+  /** False after a reset: the hub may have forgotten the request, so a new login must not wait for it. */
+  joinable: boolean;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export interface SshBrokerOptions {
+  events: NodeEventSink;
+  requestTimeoutMs?: number;
+  /** Gets each new list of targets. */
+  onTargets?: (targets: TargetSummary[]) => void;
+}
+
+function rejectAll({ access, logins }: Pick<WaitingRequest, "access" | "logins">, reason: string): void {
+  for (const waiter of [...(access ? [access] : []), ...logins]) waiter.reject(new Error(reason));
+}
+
+/**
+ * The requests for access to a target, from the node CLI and from the SSH connections of the instances. Each one waits
+ * for the answer of the hub.
+ */
 export class SshBroker {
-  private readonly waiting = new Map<string, Waiter<AccessResult>>();
+  private readonly waiting = new Map<string, WaitingRequest>();
   private list: TargetSummary[] = [];
-  private readonly events: NodeEventSink;
   private readonly requestTimeoutMs: number;
 
-  constructor(options: { events: NodeEventSink; requestTimeoutMs?: number }) {
-    this.events = options.events;
+  constructor(private readonly options: SshBrokerOptions) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   }
 
   /** Asks the hub for access and waits. Fails with the reason of the hub, or after `requestTimeoutMs`. */
-  request(input: { instanceId: string; targetId: string; minutes?: number; reason?: string }): Promise<AccessResult> {
-    const requestId = crypto.randomUUID();
+  request(input: AccessPair & { minutes?: number; reason?: string }): Promise<AccessResult> {
+    const { instanceId, targetId } = input;
 
     return new Promise<AccessResult>((resolve, reject) => {
-      // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
-      const timer = setTimeout(() => {
-        this.waiting.delete(requestId);
-        reject(new Error("no answer from the hub"));
-      }, this.requestTimeoutMs);
-      this.waiting.set(requestId, { resolve, reject, timer });
-      this.events.publish("ssh.request", { requestId, ...input });
+      const requestId = this.wait({ instanceId, targetId, access: { resolve, reject }, logins: [] });
+      this.options.events.publish("ssh.request", { requestId, ...input });
+    });
+  }
+
+  /**
+   * Waits until the instance has access to the target. When a request for this pair waits already, also one of the node
+   * CLI, the login waits with it, so that the owner gets one prompt. Else it asks the hub. Fails as `request` does.
+   */
+  connect({ instanceId, targetId }: AccessPair): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const login = { resolve, reject };
+      const known = [...this.waiting.values()].find(
+        (entry) => entry.joinable && entry.instanceId === instanceId && entry.targetId === targetId,
+      );
+
+      if (known) {
+        known.logins.push(login);
+        return;
+      }
+
+      const requestId = this.wait({ instanceId, targetId, logins: [login] });
+      this.options.events.publish("ssh.request", { requestId, instanceId, targetId, trigger: "connect" });
     });
   }
 
@@ -54,32 +103,77 @@ export class SshBroker {
     return this.waiting.has(requestId);
   }
 
-  /** The hub approved. Returns false for an unknown or finished request id: nobody gets the answer. */
+  /**
+   * The hub approved a request of the node CLI. Returns false when no such request waits: nobody gets the answer. The
+   * logins that wait with it go on, so the grant must be in the `GrantTable` before this call.
+   */
   activate(requestId: string, result: AccessResult): boolean {
-    const waiter = this.take(requestId);
-    waiter?.resolve(result);
-    return waiter !== undefined;
+    const access = this.waiting.get(requestId)?.access;
+    if (!access) return false;
+    access.resolve(result);
+    this.letLoginsIn(requestId);
+    return true;
+  }
+
+  /**
+   * The hub approved the request of a connection. Returns false when no such request waits. The logins go on, so the
+   * grant must be in the `GrantTable` before this call.
+   */
+  activateConnect(requestId: string): boolean {
+    const request = this.waiting.get(requestId);
+    if (!request || request.access) return false;
+    this.letLoginsIn(requestId);
+    return true;
   }
 
   /** The hub refused. An unknown or finished request id is ignored. */
   reject(requestId: string, reason: string): void {
-    const waiter = this.take(requestId);
-    waiter?.reject(new Error(reason));
+    const request = this.take(requestId);
+    if (request) rejectAll(request, reason);
+  }
+
+  /**
+   * Fails every login that waits. A request of the node CLI keeps waiting, because the hub can still have it. No later
+   * login joins it: after a restart, the hub does not know it, and the login would wait for a prompt that never comes.
+   */
+  failConnects(reason: string): void {
+    for (const [requestId, request] of this.waiting) {
+      const logins = request.logins.splice(0);
+      request.joinable = false;
+      if (!request.access) this.take(requestId);
+      rejectAll({ logins }, reason);
+    }
   }
 
   setTargets(list: TargetSummary[]): void {
     this.list = list.map((target) => ({ ...target }));
+    this.options.onTargets?.(this.targets());
   }
 
   targets(): TargetSummary[] {
     return this.list.map((target) => ({ ...target }));
   }
 
-  private take(requestId: string): Waiter<AccessResult> | undefined {
-    const waiter = this.waiting.get(requestId);
-    if (!waiter) return undefined;
+  /** Keeps a request until its answer or its time limit. Returns its new id. */
+  private wait(request: Omit<WaitingRequest, "timer" | "joinable">): string {
+    const requestId = crypto.randomUUID();
+    // Raw timer: a one-shot time limit of this request, cleared when the request ends. No poll, so no stop().
+    const timer = setTimeout(() => {
+      this.reject(requestId, "no answer from the hub");
+    }, this.requestTimeoutMs);
+    this.waiting.set(requestId, { ...request, joinable: true, timer });
+    return requestId;
+  }
+
+  private letLoginsIn(requestId: string): void {
+    for (const login of this.take(requestId)?.logins ?? []) login.resolve();
+  }
+
+  private take(requestId: string): WaitingRequest | undefined {
+    const request = this.waiting.get(requestId);
+    if (!request) return undefined;
     this.waiting.delete(requestId);
-    clearTimeout(waiter.timer);
-    return waiter;
+    clearTimeout(request.timer);
+    return request;
   }
 }
