@@ -1,6 +1,8 @@
 # SSH access that asks on the first connection
 
 Status: draft for the owner's review. Tracks [issue 220](https://github.com/kbirger/claude-rc-launcher/issues/220).
+The owner is weighing an alternative to the standing agent (Decision 1):
+[one SSH agent for one command](../ideas/2026-12-26-ssh-run-wrapper.md). Do not build this spec before that is decided.
 Read with the [SSH delegation design](2026-11-23-ssh-delegation-design.md) and [the user guide](../../ssh-delegation.md).
 
 ## Intent
