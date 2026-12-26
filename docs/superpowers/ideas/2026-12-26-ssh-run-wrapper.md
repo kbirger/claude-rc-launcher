@@ -152,19 +152,30 @@ Separate users for the instances (the run-as policy of issue 229) stay the stron
 - The binding check, the login data check on the hub and the prompt limits of the spec stay useful.
 - `instance.ssh_auth_sock` stays as it is outside a run. Inside a run, the agent passes other hosts on, as in the spec.
 
+## No root for the node
+
+The owner said on 2026-12-26 that neither the hub nor a node will run as root in the future. What needs root goes
+through sudoers. This changes the group option:
+
+- The node and the user's own systemd cannot set a group. A small root helper with a sudoers line would have to do it.
+- A sudoers line is for an account. If the sessions run as the account of the node, each session can use the helper
+  too. So the helper must be safe for each caller. A line for `systemd-run` would give root to each session.
+- With a shared account, a session can also read the files of the node and replace its binary. It can then use each
+  open grant. A group on the socket does not stop that.
+
+So the account is the border. Sessions under the account of the node are one trust zone with it. Real separation needs
+an account for the node that is not the account of the sessions, and a narrow root helper that starts them.
+
 ## Suggested direction
 
-Replace the standing agent with the wrapper, in two steps:
-
-1. `claude-rc ssh run`, with grants that end with the run.
-2. A group for each instance, on system-scope nodes. A group for each run can follow, if sessions of one instance must
-   be kept apart too.
+1. Replace the standing agent with `claude-rc ssh run`, with grants that end with the run. This needs no root.
+2. Do not build the groups. Document that everything under one account is one trust zone.
+3. For separation, use different accounts, as part of issue 229.
 
 ## Open questions
 
 1. The wrapper only, or also the standing agent for targets where convenience matters more?
 2. May a target allow a time window, or does each grant end with its run?
-3. How does a root node start the command in the session's folder, with its environment, input and output? Or does a
-   small setgid helper do it on every node? A helper with one fixed group would not separate two runs from each other.
+3. Does the node share an account with its sessions on every machine, or does it get its own?
 4. What ends a run when the wrapper is killed or a child stays in the background?
 5. How do the prompt limits of the spec (3 connection requests in 10 minutes) fit one approval for each run?
