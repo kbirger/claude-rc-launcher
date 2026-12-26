@@ -28,8 +28,8 @@ const FOLDER_NAME = "claude-rc";
 
 export interface ClientConfigOptions {
   /**
-   * The `.ssh` folder of the account that this process runs as, below `userInfo().homedir`: `ssh` reads the passwd
-   * entry and not HOME.
+   * The `.ssh` folder of the account that this process runs as. `ssh` finds it by the passwd entry and not by HOME, so
+   * a service with another HOME writes files that `ssh` does not read.
    */
   sshFolder: string;
   /** The state folder of the node. It goes into the first line, so that two nodes do not replace each other's file. */

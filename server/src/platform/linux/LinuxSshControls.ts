@@ -1,10 +1,23 @@
 import { chmod, mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import type { Config } from "../../config";
 import type { Instance } from "../../instances";
 import type { UserDirectory } from "../../shared/users";
-import type { NodeSshOptions, SshBroker } from "../../ssh";
+import type { InstanceAgent, NodeSshOptions, SshBroker, UnixAgentTransportOptions } from "../../ssh";
 import type { SudoBroker } from "../../sudo";
 import type { SshControlFactory, SshControlLike } from "./LinuxSshControl";
+import { AGENT_SOCKET, isNodeAccount } from "./unit";
+
+/** The SSH agent of one instance, as its owner uses it. */
+export type InstanceAgentLike = Pick<InstanceAgent, "start" | "stop">;
+
+/** The sockets of one instance that are open, and what the control socket serves. */
+interface OpenSockets {
+  control: SshControlLike;
+  allow: Allow;
+  /** Missing without SSH requests, for another account than that of the node, and when it could not start. */
+  agent?: InstanceAgentLike;
+}
 
 /** The kinds of request that an instance may send over its control socket. */
 interface Allow {
@@ -27,6 +40,10 @@ export interface LinuxSshControlsOptions {
   chown?: NodeSshOptions["chown"];
   log: (line: string) => void;
   createControl: SshControlFactory;
+  /** Makes the SSH agent of an instance at an endpoint. */
+  createInstanceAgent: (instanceId: string, endpoint: UnixAgentTransportOptions) => InstanceAgentLike;
+  /** The uid of the node process. */
+  ownUid: () => number | undefined;
 }
 
 /** The reason that a waiting sudo request gets when its instance turns sudo requests off or is deleted. */
@@ -43,12 +60,13 @@ function processOwner(): Owner | undefined {
 
 /**
  * The control sockets of a Linux node: one for each instance that opted in to SSH or sudo requests. `reconcile` brings
- * the sockets in line with the list of instances. The node does not remember sockets across a restart.
+ * the sockets in line with the list of instances. The node does not remember sockets across a restart. With SSH requests
+ * on, an instance that runs as the account of the node also has an SSH agent, as long as its control socket.
  */
 export class LinuxSshControls {
   /** The uid and gid of the user of each instance, as of the last reconcile. */
   readonly owners = new Map<string, Owner>();
-  private readonly controls = new Map<string, { control: SshControlLike; allow: Allow }>();
+  private readonly controls = new Map<string, OpenSockets>();
 
   constructor(private readonly options: LinuxSshControlsOptions) {}
 
@@ -61,9 +79,9 @@ export class LinuxSshControls {
 
   /** Closes every socket, without an event: the node stops. */
   async stopAll(): Promise<void> {
-    for (const [id, { control }] of this.controls) {
+    for (const [id, sockets] of this.controls) {
       this.controls.delete(id);
-      await control.stop().catch(() => {});
+      await this.stopSockets(id, sockets);
     }
   }
 
@@ -101,24 +119,33 @@ export class LinuxSshControls {
     }
   }
 
-  private async close(id: string, current: { control: SshControlLike; allow: Allow }, next: Allow): Promise<void> {
-    const { events, sudoBroker, log } = this.options;
+  private async close(id: string, current: OpenSockets, next: Allow): Promise<void> {
+    const { events, sudoBroker } = this.options;
     const sudoOff = current.allow.sudo && !next.sudo;
 
     // The waiting sudo requests end first, so that their sessions read the reason before the socket closes. The stop
     // lets those answers go out.
     if (sudoOff) sudoBroker.endInstance(id, SUDO_INSTANCE_OFF);
 
-    try {
-      await current.control.stop();
-    } catch (error) {
-      log(`ssh control of ${id}: cannot stop: ${messageOf(error)}`);
-    }
+    // The agent goes before the event below: the hub then ends the grants, and a login that lost its grant would ask for
+    // a new one.
+    await this.stopSockets(id, current);
 
     // The instance opted out of a kind or was deleted: the hub ends what it holds for that kind. A kind that stays on
     // gets a new socket below.
     if (current.allow.ssh && !next.ssh) events.publish("ssh.instance-off", { instanceId: id });
     if (sudoOff) events.publish("sudo.instance-off", { instanceId: id });
+  }
+
+  /** Stops the agent and then the control socket. A failure is one line, and it does not keep the other one open. */
+  private async stopSockets(id: string, { control, agent }: OpenSockets): Promise<void> {
+    const { log } = this.options;
+    await agent?.stop().catch((error: unknown) => {
+      log(`ssh agent of ${id}: cannot stop: ${messageOf(error)}`);
+    });
+    await control.stop().catch((error: unknown) => {
+      log(`ssh control of ${id}: cannot stop: ${messageOf(error)}`);
+    });
   }
 
   private async openMissing(wanted: Map<string, Allow>): Promise<void> {
@@ -137,11 +164,36 @@ export class LinuxSshControls {
       await chmod(dir, 0o711);
       control = this.newControl(id, allow);
       await control.start();
-      this.controls.set(id, { control, allow });
     } catch (error) {
       // A failed start cleans up after itself. The stop makes sure of it.
       await control?.stop().catch(() => {});
       log(`ssh control of ${id}: cannot start: ${messageOf(error)}`);
+      return;
+    }
+
+    // The start of the control socket made the folder of the instance.
+    const agent = allow.ssh ? await this.openAgent(id) : undefined;
+    this.controls.set(id, { control, allow, ...(agent ? { agent } : {}) });
+  }
+
+  /** Starts the SSH agent of an instance of the account of the node. A failure is one line: the control socket stays. */
+  private async openAgent(id: string): Promise<InstanceAgentLike | undefined> {
+    const { cfg, dir, chown, log, ownUid, createInstanceAgent } = this.options;
+    const owner = this.owners.get(id);
+    if (!isNodeAccount(cfg, owner?.uid, ownUid())) return undefined;
+    const agent = createInstanceAgent(id, {
+      path: join(dir, id, AGENT_SOCKET),
+      topDir: dir,
+      ...(owner ? { owner } : {}),
+      ...(chown ? { chown } : {}),
+    });
+
+    try {
+      await agent.start();
+      return agent;
+    } catch (error) {
+      log(`ssh agent of ${id}: cannot start: ${messageOf(error)}`);
+      return undefined;
     }
   }
 

@@ -1,16 +1,30 @@
 // The parts of a Linux machine for the server: systemd, /proc, /etc/passwd, sshd and the ssh program. Only the entry
 // point and the driver use them. The claude-rc client creates its own sshd drop-in, in cli/src/wiring.ts.
+import { userInfo } from "node:os";
+import { join } from "node:path";
 import type { Config } from "../../config";
 import { HostPlatform } from "../../shared/HostPlatform";
 import { bunRunner } from "../../shared/runner";
-import { GrantAgent, SSH_SKILL, SshdDropin, createMaintenanceSsh, ensureSkill, runScript } from "../../ssh";
+import {
+  AGENT_VARIABLE,
+  ClientConfigFiles,
+  GrantAgent,
+  InstanceAgent,
+  SSH_SKILL,
+  SshdDropin,
+  UnixAgentTransport,
+  checkConfig,
+  createMaintenanceSsh,
+  ensureSkill,
+  runScript,
+} from "../../ssh";
 import type { GrantAgentFactory, NodeSshFactory, NodeSshOptions, SkillUser } from "../../ssh";
 import { ElevateInstaller, SUDO_SKILL, SUDO_SKILL_DIR } from "../../sudo";
 import type { ComponentResult } from "../../updates";
 import { updateHelperFromRelease } from "./elevateupdate";
 import { LinuxElevateMachine, spawnElevateTool } from "./LinuxElevateMachine";
 import { LinuxNodeSsh } from "./LinuxNodeSsh";
-import type { LinuxSshParts } from "./LinuxNodeSsh";
+import type { InstanceAgentFactory, LinuxSshParts } from "./LinuxNodeSsh";
 import { LinuxProcessReader } from "./LinuxProcessReader";
 import { LinuxSshControl } from "./LinuxSshControl";
 import type { SshControlFactory } from "./LinuxSshControl";
@@ -38,12 +52,35 @@ export const unixGrantAgent: GrantAgentFactory = (options) => new GrantAgent(opt
 /** The control socket of an instance, a Unix socket of this machine. */
 export const unixSshControl: SshControlFactory = (options) => new LinuxSshControl(options);
 
+/** The SSH agent of an instance, on a Unix socket of this machine. */
+export const unixInstanceAgent: InstanceAgentFactory = ({ endpoint, ...options }) =>
+  new InstanceAgent({ ...options, transport: new UnixAgentTransport(endpoint) });
+
+/** The `exec` text of the ssh config: true only in a session, where the unit of the instance sets the variable. */
+export const SESSION_TEST = `test x$${AGENT_VARIABLE} != x`;
+
+/** The state folder of this node or hub. It names the owner of the ssh config, for two nodes on one account. */
+export const stateFolder = (cfg: Config): string => cfg.node?.tls.stateDir ?? cfg.stateDir;
+
+/** The ssh config of the targets, in the real `~/.ssh` of the account of this process. */
+export function accountSshConfig(cfg: Config, log: (line: string) => void): ClientConfigFiles {
+  return new ClientConfigFiles({
+    sshFolder: join(userInfo().homedir, ".ssh"),
+    owner: stateFolder(cfg),
+    sessionTest: SESSION_TEST,
+    check: checkConfig,
+    log,
+  });
+}
+
 /** The installer of the sudo helper on this machine. */
 export function linuxElevateInstaller(): ElevateInstaller {
   return new ElevateInstaller(new LinuxElevateMachine({ run: spawnElevateTool }));
 }
 
-const runsAsRoot = (): boolean => process.getuid?.() === 0;
+const processUid = (): number | undefined => process.getuid?.();
+
+const runsAsRoot = (): boolean => processUid() === 0;
 
 /**
  * The helper update of `elevate update` on this machine: the helper of a release from GitHub, put in place as root.
@@ -97,6 +134,9 @@ export function linuxSshParts(options: NodeSshOptions): LinuxSshParts {
     runScript,
     createAgent: unixGrantAgent,
     createControl: unixSshControl,
+    createInstanceAgent: unixInstanceAgent,
+    ownUid: processUid,
+    clientConfig: accountSshConfig(options.cfg, log),
   };
 }
 

@@ -5,6 +5,7 @@ export { GrantAgent } from "./node/GrantAgent";
 export { InstanceAgent } from "./node/InstanceAgent";
 export type { InstanceAgentOptions } from "./node/InstanceAgent";
 export { UnixAgentTransport } from "./node/UnixAgentTransport";
+export type { UnixAgentTransportOptions } from "./node/UnixAgentTransport";
 export type { AgentTransport, ConnectionHandler, RawConnection } from "./node/agenttransport";
 export type { GrantAgentFactory } from "./node/NodeGrantManager";
 export { GrantTable } from "./node/GrantTable";
@@ -14,6 +15,7 @@ export { MANAGED_KEY_FILE } from "./constants";
 // The real runner of a maintenance grant. Only the wiring of a platform creates it.
 export { createRunner as createMaintenanceSsh } from "./hub/maintenance";
 export type { SshRunner } from "./hub/maintenance";
+export { AGENT_VARIABLE } from "./node/clientconfig";
 export { ClientConfigFiles } from "./node/ClientConfigFiles";
 export { accountRunAs, checkConfig, dropinSshdReads, runCommand, runScript } from "./node/commands";
 export type { ScriptRunner } from "./node/commands";

@@ -116,6 +116,8 @@ const REAL_MACHINE = {
     "windowsUpdateEnv",
     "unixGrantAgent",
     "unixSshControl",
+    "unixInstanceAgent",
+    "accountSshConfig",
     "pipeGrantAgent",
     "processSudoDeps",
   ],

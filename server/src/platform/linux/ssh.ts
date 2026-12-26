@@ -11,8 +11,8 @@ import { runAsFor } from "./unit";
 // removal of the files that a grant left.
 
 /**
- * The files of a grant, and the sockets left in the staging folder `.stage`. The control socket of an instance also ends
- * in `.sock`, but it is made after the clean-up.
+ * The files of a grant, and the sockets left in the staging folder `.stage`. The control socket and the agent socket of
+ * an instance also end in `.sock`, but they are made after the clean-up.
  */
 const GRANT_FILE_RE = /\.(sock|config|known_hosts|pub)$/;
 

@@ -3,7 +3,7 @@ import type { Config } from "../../../src/config/parse";
 import { runAsPolicyFor } from "../../../src/instances";
 import { linuxDriver, linuxMachine } from "../../../src/platform/linux";
 import type { LinuxMachine } from "../../../src/platform/linux";
-import { linuxSshParts } from "../../../src/platform/linux/wiring";
+import { linuxSshParts, SESSION_TEST, stateFolder } from "../../../src/platform/linux/wiring";
 import { HostPlatform } from "../../../src/shared/HostPlatform";
 import type { Runner } from "../../../src/shared/runner";
 import type { NodeSshOptions } from "../../../src/ssh";
@@ -50,6 +50,16 @@ describe("linuxSshParts", () => {
     const parts = linuxSshParts(options({ dir: "/tmp/other", deploySkill }));
     expect(parts.dir).toBe("/tmp/other");
     expect(parts.deploySkill).toBe(deploySkill);
+  });
+
+  test("the ssh config names the state folder of the node, or of the hub", () => {
+    const node = { tls: { stateDir: "/var/lib/node", names: [] } };
+    expect(stateFolder({ stateDir: "/var/lib/hub", node } as unknown as Config)).toBe("/var/lib/node");
+    expect(stateFolder({ stateDir: "/var/lib/hub" } as Config)).toBe("/var/lib/hub");
+  });
+
+  test("the session test has no braces and no quotes", () => {
+    expect(SESSION_TEST).toBe("test x$CLAUDE_RC_SSH_AGENT != x");
   });
 });
 

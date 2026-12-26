@@ -3,9 +3,13 @@ import { argsWith, instanceId, isValidName, settingsFromArgs } from "../../insta
 import type { InstanceSettings } from "../../instances";
 import { USER_NAME_RE } from "../../shared/users";
 import type { SystemUser } from "../../shared/users";
+import { AGENT_VARIABLE } from "../../ssh";
 import { ExecWordSplitter } from "./ExecWordSplitter";
 
 const MARKER = "# managed-by: claude-rc-launcher path=";
+
+/** The socket of the SSH agent of an instance, in the folder of the instance. */
+export const AGENT_SOCKET = "agent.sock";
 
 /** The top folder of a system-scope node for SSH sockets and grant files. Each instance has a folder of its own in it. */
 export const SSH_RUN_DIR = "/run/claude-rc-ssh";
@@ -28,6 +32,19 @@ export function sshRunDir(cfg: Pick<Config, "scope">, proc: RunDirProcess): stri
   if (runtime?.startsWith("/")) return `${runtime.replace(/\/+$/, "")}/${SSH_RUN_NAME}`;
   if (proc.uid === undefined) throw new Error("user scope needs XDG_RUNTIME_DIR or a uid for the SSH folder");
   return `/run/user/${String(proc.uid)}/${SSH_RUN_NAME}`;
+}
+
+/**
+ * Whether an account is the account of the node: the one that the node process runs as. The node writes its ssh config
+ * into the home of that account only, so only the instances of that account get an agent. The line in the unit and the
+ * agent follow this one rule. In user scope there is no other account.
+ */
+export function isNodeAccount(
+  cfg: Pick<Config, "scope">,
+  uid: number | undefined,
+  ownUid: number | undefined,
+): boolean {
+  return cfg.scope === "user" || (uid !== undefined && uid === ownUid);
 }
 
 const SSH_CONTROL_KEY = "CLAUDE_RC_SSH_CONTROL";
@@ -95,6 +112,8 @@ export interface UnitOptions {
   settings?: InstanceSettings;
   /** The top folder of the control sockets, as `sshRunDir` gives it. Default: `/run/claude-rc-ssh`. */
   sshDir?: string;
+  /** Whether the instance runs as the account of the node (`isNodeAccount`). Only then it has an agent. Default: false. */
+  sameAccount?: boolean;
 }
 
 function checkPath(absPath: string): void {
@@ -130,13 +149,20 @@ function serviceLines(cfg: Config, absPath: string, runAs: RunAs, user: string):
 }
 
 /** The two lines that open the control socket of an instance, when SSH or sudo requests are on. */
-function controlLines(absPath: string, settings: InstanceSettings | undefined, sshDir: string): string[] {
+function controlLines(folder: string, settings: InstanceSettings | undefined): string[] {
   if (!settings?.sshRequests && !settings?.sudoRequests) return [];
   const allowed = [settings.sshRequests ? "ssh" : "", settings.sudoRequests ? "sudo" : ""].filter(Boolean);
-  return [
-    envLine(SSH_CONTROL_KEY, `${sshDir}/${instanceId(absPath)}/control.sock`),
-    envLine(CONTROL_ALLOW_KEY, allowed.join(",")),
-  ];
+  return [envLine(SSH_CONTROL_KEY, `${folder}/control.sock`), envLine(CONTROL_ALLOW_KEY, allowed.join(","))];
+}
+
+/** The line of the SSH agent, when SSH requests are on for an instance of the account of the node. */
+function agentLines(folder: string, { settings, sameAccount }: UnitOptions): string[] {
+  return settings?.sshRequests && sameAccount ? [envLine(AGENT_VARIABLE, `${folder}/${AGENT_SOCKET}`)] : [];
+}
+
+/** The line of a unit that names the SSH agent of the instance. */
+export function unitAgentLine(content: string): string | undefined {
+  return new RegExp(`^Environment="${AGENT_VARIABLE}=.*$`, "m").exec(content)?.[0];
 }
 
 function execStartLine(cfg: Config, name: string, runAs: RunAs, settings: InstanceSettings | undefined): string {
@@ -157,10 +183,12 @@ export function renderUnit(cfg: Config, absPath: string, name: string, options: 
   if (!isValidName(name)) throw new Error("invalid instance name");
   checkPath(absPath);
   const user = checkedUser(runAs);
+  const folder = `${options.sshDir ?? SSH_RUN_DIR}/${instanceId(absPath)}`;
 
   return [
     ...serviceLines(cfg, absPath, runAs, user),
-    ...controlLines(absPath, options.settings, options.sshDir ?? SSH_RUN_DIR),
+    ...controlLines(folder, options.settings),
+    ...agentLines(folder, options),
     execStartLine(cfg, name, runAs, options.settings),
     "StandardOutput=null",
     "StandardError=journal",

@@ -367,7 +367,7 @@ A Windows node does not have this yet. Its sessions use `claude-rc ssh request`.
 #### What the way needs
 
 - The instance has Allow SSH requests on, and it runs as the account of the node service. An instance that runs as another account uses `claude-rc ssh request`.
-- The instance started after the update of the node. At its start, the node writes the variable `CLAUDE_RC_SSH_AGENT` into the units of the instances that exist, but it restarts no instance. Restart a running instance once. Until then, its sessions use `claude-rc ssh request`.
+- The instance started after the update of the node. At its start, the node writes the variable `CLAUDE_RC_SSH_AGENT` into the units of the instances that exist, but it restarts no instance. It skips an instance that another change is busy with, until the next start of the node. Restart a running instance once. Until then, its sessions use `claude-rc ssh request`.
 - The hub and the node both have a version that knows this way. You can update them in any order.
 - The client is OpenSSH 8.9 or newer, or a program that runs it. The client must send the host binding, a message that proves to the agent which server the connection is for. An older OpenSSH, `dbclient` of Dropbear, paramiko and the SSH library of Go do not send it. They get no key from this agent. Use `claude-rc ssh request` for them.
 
@@ -538,7 +538,7 @@ Access ends in these ways:
 - The hub restarts. This ends all grants, because grants live in memory only.
 - A node loses its event stream to the hub. The hub ends the active grants of that node. When the node comes back, the hub also ends the pending requests that an SSH connection started. The next `ssh` asks again.
 - You remove a node from the hub. The hub ends all grants of that node, also the pending requests.
-- You turn off Allow SSH requests for an instance, or you delete the instance. The node closes the control socket of the instance and tells the hub. The hub ends all grants of that instance with the reason `revoked`.
+- You turn off Allow SSH requests for an instance, or you delete the instance. The node closes the agent and the control socket of the instance and tells the hub. The hub ends all grants of that instance with the reason `revoked`.
 
 Disable a target to stop new grants and keep the key. Tap Enable to use it again. The target goes back to `draft`, and you must run the test again. A session cannot request a `draft` target, so the target is not usable until the test passes.
 
@@ -915,7 +915,7 @@ sequenceDiagram
 
 These points belong to the diagram:
 
-- Each instance has one agent that runs all the time. Its socket is `agent.sock`, next to `control.sock`. It holds public keys only.
+- Each instance with Allow SSH requests on that runs as the account of the node has one agent, which runs all the time. Its socket is `agent.sock`, next to `control.sock`. It holds public keys only.
 - The host binding is the message `session-bind@openssh.com` of OpenSSH. The host key of the server signs the id of the connection. So a signature works only for one connection to the pinned host.
 - The hub does not trust the node. It checks the host binding again, and it signs nothing without a host binding for a grant that a connection started.
 - The agent gives no key and no signature to a forwarded agent connection.
