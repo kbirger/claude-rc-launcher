@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises";
+import type { RunAsCheck } from "../../instances";
+import { adminEntry } from "../../shared/adminentry";
 import { HttpError } from "../../shared/HttpError";
 import type { KeyedQueue } from "../../shared/KeyedQueue";
 import { MANAGED_KEY_FILE } from "../constants";
 import { needsSshdCheck } from "../keyfile";
-import { deprovisionScript, provisionScript } from "../provision";
+import { ADMIN_REFUSED, deprovisionScript, provisionScript } from "../provision";
 import type { Script } from "../provision";
 import type { SystemType } from "../TargetStore";
 import { SshdDropinError } from "./SshdDropin";
@@ -36,7 +38,7 @@ export type SshdCheckResult = "passed" | "skipped" | "not-needed";
 /** A rule of the managed routes refused a request, or the script failed. The routes answer with `status`. */
 export class ManagedKeyError extends Error {
   constructor(
-    readonly status: 400 | 404 | 500,
+    readonly status: 400 | 403 | 404 | 500,
     message: string,
   ) {
     super(message);
@@ -46,6 +48,8 @@ export class ManagedKeyError extends Error {
 
 export interface ManagedKeyDeps {
   runAs: RunAs;
+  /** The accounts that may get a key line: a key gives a login as the account, as a session does. */
+  accounts: RunAsCheck;
   /** The sshd host key file. */
   hostKeyFile: string;
   /** Asks sshd whether it reads a key file. Only an install of a Linux target into another file than `authorized_keys` asks. */
@@ -84,6 +88,14 @@ function sshdCheckFailure(error: unknown, keyFile: string): Error {
     500,
     `cannot check that sshd reads ~/.ssh/${keyFile}: ${reason}. The key line was not written.`,
   );
+}
+
+/** The error to throw for a script that failed. */
+function scriptFailure({ code, stderr }: { code: number; stderr: string }): ManagedKeyError {
+  const failure = stderr.trim();
+  if (failure.includes("no profile for account")) return new ManagedKeyError(400, failure);
+  if (failure.includes(ADMIN_REFUSED)) return new ManagedKeyError(403, failure);
+  return new ManagedKeyError(500, failure || `the script exited with code ${code}`);
 }
 
 /** Gives the answer of sshd when it reads the file, else throws the 400 that tells the owner what to change. */
@@ -137,11 +149,11 @@ export class ManagedKeyInstaller {
   /**
    * Adds the key line to the list of the account. An install of a Linux target into a key file other than
    * `authorized_keys` first checks that sshd reads that file. The check runs in the queue of the account, before the
-   * script, so a failed check writes nothing.
+   * script, so a failed check writes nothing. An account that the run-as policy does not allow is a 403.
    */
   async authorize(input: AuthorizeInput): Promise<SshdCheckResult> {
-    const { account, systemType, line, keyFile } = input;
-    const script = provisionScript(systemType, line, systemType === "windows" ? { account } : { keyFile });
+    const { account, systemType, keyFile } = input;
+    const script = this.installScript(input);
     let check: SshdCheckResult = "not-needed";
 
     await this.run(account, script, undefined, async () => {
@@ -150,7 +162,28 @@ export class ManagedKeyInstaller {
     return check;
   }
 
-  /** Removes the key line of a target. The match is by blob and comment, because `from=` can change after the install. */
+  /**
+   * The install script of an account that the run-as policy allows. On Windows, a login as an administrator has the full
+   * rights of the account, so it needs the `(admin)` entry. Only the script can tell whether the account is one.
+   */
+  private installScript({ account, systemType, line, keyFile }: AuthorizeInput): Script {
+    const { accounts } = this.deps;
+
+    if (systemType !== "windows") {
+      accounts.check(account);
+      return provisionScript(systemType, line, { keyFile });
+    }
+
+    const refuseAdmin = !accounts.allows(adminEntry(account));
+    if (refuseAdmin) accounts.check(account);
+    return provisionScript(systemType, line, { account, refuseAdmin });
+  }
+
+  /**
+   * Removes the key line of a target. The run-as policy does not limit it: a removal only takes access away, and an
+   * account that left the policy must not keep its line. The match is by blob and comment, because `from=` can
+   * change after the install.
+   */
   async deauthorize(input: DeauthorizeInput): Promise<"removed" | "not-found"> {
     const { account, systemType, key, id, keyFile } = input;
     const script = deprovisionScript(systemType, key, id, systemType === "windows" ? { account } : { keyFile });
@@ -175,7 +208,7 @@ export class ManagedKeyInstaller {
 
   /**
    * Runs the script in the queue of the account, after `before` when it is given. A script that fails is a 400 for an
-   * unknown profile, else a 500.
+   * unknown profile, a 403 for an administrator that the policy does not allow, else a 500.
    */
   private async run(
     account: string,
@@ -187,10 +220,7 @@ export class ManagedKeyInstaller {
       await before?.();
       return this.deps.runAs(account, script, timeoutMs);
     });
-    const { code } = outcome;
-    const failure = outcome.stderr.trim();
-    if (code !== 0 && failure.includes("no profile for account")) throw new ManagedKeyError(400, failure);
-    if (code !== 0) throw new ManagedKeyError(500, failure || `the script exited with code ${code}`);
+    if (outcome.code !== 0) throw scriptFailure(outcome);
     return outcome;
   }
 }

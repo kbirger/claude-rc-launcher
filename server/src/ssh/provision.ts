@@ -20,9 +20,15 @@ export interface Script {
   script: string;
 }
 
+/** The text of the Windows script that stops for an administrator (`refuseAdmin`). */
+export const ADMIN_REFUSED =
+  "is an administrator, and instance.allowed_run_as of this node has no (admin) entry for it";
+
 export interface ProvisionOptions {
   /** Windows only: the account whose profile receives the key. Without it, the script uses the account that runs it. */
   account?: string;
+  /** Windows only: the script stops, and writes nothing, when the account is an administrator. */
+  refuseAdmin?: boolean;
   /** The `sh` variants only: the file in `~/.ssh` that holds the key line. Without it, the file is `authorized_keys`. */
   keyFile?: string;
 }
@@ -192,7 +198,7 @@ function powershellReplaceLines(identity: { blob: string; comment: string }): st
 /** The lines that put `$line` into the file when it is not there yet. */
 const POWERSHELL_PLAIN_LINES = ["  if ($lines -cnotcontains $line) {", ...POWERSHELL_APPEND_LINES, "  }"];
 
-function powershellScript(line: string, account: string | undefined): string {
+function powershellScript(line: string, { account, refuseAdmin }: ProvisionOptions): string {
   const identity = keyIdentity(line);
   return [
     "$ErrorActionPreference = 'Stop'",
@@ -200,6 +206,7 @@ function powershellScript(line: string, account: string | undefined): string {
     "  $tmp = $null",
     `  $line = ${psQuote(line)}`,
     ...powershellAccountLines(account).map((text) => `  ${text}`),
+    ...(refuseAdmin ? [`  if ($admin) { throw ${psQuote(`the account ${ADMIN_REFUSED}`)} }`] : []),
     "  if ($admin) {",
     "    $file = Join-Path $env:ProgramData 'ssh\\administrators_authorized_keys'",
     "    $dir = Split-Path -Parent $file",
@@ -237,7 +244,7 @@ function powershellScript(line: string, account: string | undefined): string {
  * group, and reads the profile folder from the ProfileList registry key. It fails when the account has no profile.
  */
 export function provisionScript(systemType: SystemType, line: string, options: ProvisionOptions = {}): Script {
-  if (systemType === "windows") return { shell: "powershell", script: powershellScript(line, options.account) };
+  if (systemType === "windows") return { shell: "powershell", script: powershellScript(line, options) };
   return { shell: "sh", script: shScript(line, systemType === "synology", keyFileName(options.keyFile)) };
 }
 

@@ -47,10 +47,10 @@ let checks: [string, string][];
 let sshdAnswer: "passed" | "skipped" | "missing";
 let app: ReturnType<typeof testNodeApp>;
 
-function build(options: Partial<SshManagedOptions> = {}): void {
+function build(options: Partial<SshManagedOptions> = {}, allowedRunAs: Config["allowedRunAs"] = "any"): void {
   app = testNodeApp({
     sshUsable: () => Promise.resolve(true),
-    cfg,
+    cfg: { ...cfg, allowedRunAs },
     instances,
     auth,
     sshManaged: {
@@ -80,11 +80,14 @@ function standaloneApi(
   options: Partial<SshManagedOptions> & { hostKeyFile: string; identityFor?: IdentityFor },
 ): ReturnType<typeof sshManagedRouter> {
   const { identityFor, ...managed } = options;
-  return sshManagedRouter({
-    runAs: accountRunAs(identityFor, noScript),
-    sshdReads: dropinSshdReads(identityFor, () => process.getuid?.() === 0),
-    ...managed,
-  });
+  return sshManagedRouter(
+    { allowedRunAs: "any", serviceUser: "root" },
+    {
+      runAs: accountRunAs(identityFor, noScript),
+      sshdReads: dropinSshdReads(identityFor, () => process.getuid?.() === 0),
+      ...managed,
+    },
+  );
 }
 
 const call = async (method: string, path: string, body?: unknown) =>
@@ -106,6 +109,15 @@ beforeEach(async () => {
   sshdAnswer = "passed";
   result = { code: 0, stderr: "" };
   build();
+});
+
+test("the allowed_run_as of the node limits the accounts that get a key line", async () => {
+  build({}, ["bob"]);
+  const refused = await authorize();
+  expect(refused.status).toBe(403);
+  expect(await refused.json()).toEqual({ error: "run-as not allowed on this node" });
+  expect(calls).toEqual([]);
+  expect((await authorize({ account: "bob" })).status).toBe(204);
 });
 
 afterEach(async () => {

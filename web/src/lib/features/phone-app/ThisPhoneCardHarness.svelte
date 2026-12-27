@@ -4,9 +4,9 @@
   import ThisPhoneCard from "./ThisPhoneCard.svelte";
   import type { ThisPhoneShell } from "./thisphone.svelte";
 
-  let { client, shell }: { client: QueryClient; shell: ThisPhoneShell } = $props();
+  let { client, shell, canAdmin = true }: { client: QueryClient; shell: ThisPhoneShell; canAdmin?: boolean } = $props();
 </script>
 
 <QueryClientProvider {client}>
-  <ThisPhoneCard {shell} />
+  <ThisPhoneCard {shell} {canAdmin} />
 </QueryClientProvider>

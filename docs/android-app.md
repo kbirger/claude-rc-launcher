@@ -23,7 +23,7 @@ Before you start, the hub's login provider must allow the scope `offline_access`
 3. The app opens the login in a browser tab. Log in as usual. The tab returns to the app, and the app shows the web UI.
 4. Open Settings, then This phone. Press Join. The app makes its keys and shows a code.
 5. On the web, in a browser, open SSH access, then Unlock methods, and confirm the phone with the same code. From now on the phone approves SSH access with its own key. Read [SSH delegation](ssh-delegation.md).
-6. Turn on Notifications for requests on This phone. The app gets its messages through Google's push service, with no Google account and no app of its own.
+6. Turn on Notifications for requests on This phone. The app gets its messages through Google's push service, with no Google account and no app of its own. Press Send a test notification to check that they arrive. If nothing shows, turn the switch off and on again.
 
 ## Approve sudo with the phone
 

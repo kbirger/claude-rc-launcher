@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import NotifySwitch from "./NotifySwitch.svelte";
+import { createQueryClient } from "#lib/shared/query";
+import { writeChoice } from "./choice";
+import NotifySwitchHarness from "./NotifySwitchHarness.svelte";
 
 type Call = { method: string; url: string; body: unknown };
 let calls: Call[];
@@ -53,6 +55,7 @@ beforeEach(() => {
     });
     if (hubFails && path !== "/api/push/key")
       return new Response(JSON.stringify({ error: "the hub refused" }), { status: 500 });
+    if (path === "/api/push/test") return new Response(JSON.stringify({ sent: 2, failed: 1 }), { status: 200 });
     if (path === "/api/push/key") return new Response(JSON.stringify({ key: KEY }), { status: 200 });
     return new Response(null, { status: 204 });
   });
@@ -64,10 +67,10 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function show() {
+async function show(canAdmin = true) {
   const target = document.createElement("div");
   document.body.append(target);
-  const mounted = mount(NotifySwitch, { target, props: { canAdmin: true } });
+  const mounted = mount(NotifySwitchHarness, { target, props: { client: createQueryClient(), canAdmin } });
   open.push(() => unmount(mounted));
   flushSync();
   await vi.waitFor(() => expect(target.textContent).not.toBe(""));
@@ -83,7 +86,7 @@ test("NotifySwitch says so without PushManager", async () => {
   Reflect.deleteProperty(globalThis, "PushManager");
   const target = document.createElement("div");
   document.body.append(target);
-  const mounted = mount(NotifySwitch, { target, props: { canAdmin: true } });
+  const mounted = mount(NotifySwitchHarness, { target, props: { client: createQueryClient(), canAdmin: true } });
   open.push(() => unmount(mounted));
   flushSync();
   await Promise.resolve();
@@ -127,7 +130,7 @@ test("a service worker that never starts ends the change with a message instead 
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { ready: new Promise(() => {}) } });
     const target = document.createElement("div");
     document.body.append(target);
-    const mounted = mount(NotifySwitch, { target, props: { canAdmin: true } });
+    const mounted = mount(NotifySwitchHarness, { target, props: { client: createQueryClient(), canAdmin: true } });
     open.push(() => unmount(mounted));
     flushSync();
     await vi.advanceTimersByTimeAsync(10_000);
@@ -229,4 +232,35 @@ test("the switch is the shadcn Switch, named by its label", async () => {
   expect(toggle(target).getAttribute("role")).toBe("switch");
   expect(toggle(target).closest("label")?.textContent).toContain("Notify this device");
   expect(target.querySelector('input[type="checkbox"]')).toBeNull();
+});
+
+const testButton = () =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
+    item.textContent?.includes("Send a test notification"),
+  );
+
+test("an admin with notifications on can send a test, and the page says what became of it", async () => {
+  permission = "granted";
+  existing = fakeSub("https://push.example/1");
+  writeChoice("on");
+  const target = await show();
+  await vi.waitFor(() => expect(testButton()).toBeDefined());
+  testButton()!.click();
+  await vi.waitFor(() => expect(target.querySelector('[role="status"]')?.textContent).toContain("Sent to 2 devices"));
+  expect(calls).toContainEqual({ method: "POST", url: "/api/push/test", body: undefined });
+});
+
+test("there is no test button while notifications are off", async () => {
+  const off = await show();
+  expect(isOn(off)).toBe(false);
+  expect(testButton()).toBeUndefined();
+});
+
+test("there is no test button for a user who is not an admin", async () => {
+  permission = "granted";
+  existing = fakeSub("https://push.example/1");
+  writeChoice("on");
+  const target = await show(false);
+  await vi.waitFor(() => expect(isOn(target)).toBe(true));
+  expect(testButton()).toBeUndefined();
 });

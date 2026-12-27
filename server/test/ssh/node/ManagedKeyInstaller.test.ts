@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runAsPolicyFor } from "../../../src/instances";
 import { HttpError } from "../../../src/shared/HttpError";
 import { KeyedQueue } from "../../../src/shared/KeyedQueue";
 import {
@@ -11,6 +12,7 @@ import {
 } from "../../../src/ssh/node/ManagedKeyInstaller";
 import type { RunAs, SshdReads } from "../../../src/ssh/node/ManagedKeyInstaller";
 import { SshdDropinError } from "../../../src/ssh/node/SshdDropin";
+import { ADMIN_REFUSED } from "../../../src/ssh/provision";
 import type { Script } from "../../../src/ssh/provision";
 
 const LINE = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH claude-rc:web1";
@@ -26,6 +28,10 @@ async function refusal(work: Promise<unknown> | undefined): Promise<Error> {
 
   throw new Error("the work was not refused");
 }
+
+/** The run-as policy of a node with this `allowed_run_as`, for a person with the list `person` (missing: no list). */
+const ceiling = (allowedRunAs: "any" | string[], person?: string[]) =>
+  runAsPolicyFor({ allowedRunAs, serviceUser: "svc" }, () => (person ? { runAs: person } : undefined));
 
 /** Lets the queued work start. */
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -58,7 +64,7 @@ describe("ManagedKeyInstaller", () => {
   };
 
   const installer = (hostKeyFile = join(dir, "host.pub")) =>
-    new ManagedKeyInstaller({ queue: new KeyedQueue(), runAs, hostKeyFile, sshdReads });
+    new ManagedKeyInstaller({ queue: new KeyedQueue(), runAs, accounts: ceiling("any"), hostKeyFile, sshdReads });
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "managedkeys-"));
@@ -106,6 +112,62 @@ describe("ManagedKeyInstaller", () => {
     });
   });
 
+  describe("with a run-as policy", () => {
+    const limited = (allowed: string[], person?: string[]) =>
+      new ManagedKeyInstaller({
+        queue: new KeyedQueue(),
+        runAs,
+        accounts: ceiling(allowed, person),
+        hostKeyFile: join(dir, "host.pub"),
+        sshdReads,
+      });
+
+    test("an account outside the ceiling or the list of the person gets no key line", async () => {
+      const root = { account: "root", systemType: "linux", line: LINE, keyFile: "authorized_keys.claude-rc" } as const;
+      expect(await refusal(limited(["alice"]).authorize(root))).toMatchObject({
+        status: 403,
+        message: "run-as not allowed on this node",
+      });
+      expect(await refusal(limited(["alice", "root"], ["alice"]).authorize(root))).toMatchObject({
+        status: 403,
+        message: "run-as not allowed for this person",
+      });
+      expect([calls, reads]).toEqual([[], []]);
+    });
+
+    test("an account on both lists gets its key line", async () => {
+      await limited(["alice"], ["alice"]).authorize({ account: "alice", systemType: "linux", line: LINE });
+      expect(calls.map((call) => call.account)).toEqual(["alice"]);
+    });
+
+    test("a removal works for an account that left the ceiling", async () => {
+      const input = { account: "root", systemType: "linux", key: KEY, id: "web1" } as const;
+      expect(await limited(["alice"]).deauthorize(input)).toBe("removed");
+    });
+
+    test("on Windows, the plain name does not cover the rights of an administrator", async () => {
+      const input = { account: "alice", systemType: "windows", line: LINE } as const;
+
+      for (const [allowed, refusesAdmin] of [
+        [["alice"], true],
+        [["alice", "alice (admin)"], false],
+        [["alice (admin)"], false],
+      ] as const) {
+        calls = [];
+        await limited([...allowed]).authorize(input);
+        expect(calls[0]?.script.script.includes(ADMIN_REFUSED)).toBe(refusesAdmin);
+      }
+
+      expect(await refusal(limited(["bob", "bob (admin)"]).authorize(input))).toMatchObject({ status: 403 });
+    });
+
+    test("the refusal of the Windows script is a 403", async () => {
+      answer = { code: 1, stderr: `the account ${ADMIN_REFUSED}\n` };
+      const work = limited(["alice"]).authorize({ account: "alice", systemType: "windows", line: LINE });
+      expect(await refusal(work)).toMatchObject({ status: 403, message: `the account ${ADMIN_REFUSED}` });
+    });
+  });
+
   test("deauthorize uses its own time limit and returns the result of the script", async () => {
     answer = { code: 0, stderr: "", stdout: " not-found\n" };
     const result = await installer().deauthorize({ account: "alice", systemType: "linux", key: KEY, id: "web1" });
@@ -134,6 +196,7 @@ describe("ManagedKeyInstaller", () => {
 
     const queued = new ManagedKeyInstaller({
       queue: new KeyedQueue(),
+      accounts: ceiling("any"),
       runAs: slow,
       hostKeyFile: join(dir, "host.pub"),
       sshdReads,
@@ -337,6 +400,7 @@ describe("ManagedKeyInstaller", () => {
 
     const queued = new ManagedKeyInstaller({
       queue: new KeyedQueue(),
+      accounts: ceiling("any"),
       runAs: slow,
       hostKeyFile: join(dir, "host.pub"),
       sshdReads: checking,

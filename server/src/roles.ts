@@ -205,6 +205,9 @@ const RULES: Rule[] = [
   // Push notifications: any user can register a device. Each message names the role that gets it (`PushService.send`).
   ...rows("read", "GET", ["/push/key"]),
   ...rows("read", "POST", ["/push/subscribe", "/push/unsubscribe"]),
+  // A test makes the hub call the stored endpoints and tells the caller the result. A user picks the endpoint, so a
+  // user who is not an admin could probe other machines with it. Only admins get messages today anyway.
+  ...rows("admin", "POST", ["/push/test"]),
   // read
   ...rows("read", "GET", ["/hosts/:host/fs"], true),
   ...rows("read", "GET", [

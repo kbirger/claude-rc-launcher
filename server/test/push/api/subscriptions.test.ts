@@ -29,6 +29,10 @@ function setup() {
     },
     unsubscribe: (user: string, endpoint: string) =>
       Promise.resolve(stored.some(([owner, item]) => owner === user && item.endpoint === endpoint)),
+    sendTest: (user: string) =>
+      failure.error
+        ? Promise.reject(failure.error)
+        : Promise.resolve({ sent: stored.filter(([owner]) => owner === user).length, failed: 0 }),
   } as unknown as PushService;
 
   const as: MiddlewareHandler = async (context, next) => {
@@ -122,7 +126,29 @@ describe("push api", () => {
     expect(stored).toEqual([]);
   });
 
-  test("the roles table lets every user use all three routes", () => {
+  test("POST /test sends for the caller only and answers with the counts", async () => {
+    const { call, lines } = setup();
+    await call("POST", "/subscribe", good());
+    const response = await call("POST", "/test");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ sent: 1, failed: 0 });
+    expect(lines.at(-1)).toContain("push POST /push/test 200");
+    expect(await (await call("POST", "/test", undefined, "bob")).json()).toEqual({ sent: 0, failed: 0 });
+  });
+
+  test("POST /test answers 500 with a fixed text when the hub cannot send", async () => {
+    const { call, failure } = setup();
+    failure.error = new Error("EACCES: /var/lib/secret/path");
+    const response = await call("POST", "/test");
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("EACCES");
+  });
+
+  test("only an admin can send a test: a user picks the endpoint that the hub calls", () => {
+    expect(requiredRole("POST", "/push/test")).toBe("admin");
+  });
+
+  test("the roles table lets every user read the key and register devices", () => {
     expect(requiredRole("GET", "/push/key")).toBe("read");
     expect(requiredRole("POST", "/push/subscribe")).toBe("read");
     expect(requiredRole("POST", "/push/unsubscribe")).toBe("read");

@@ -115,7 +115,16 @@ The live part of each session in the session list has the field `background`. It
 
 ```json
 {
-  "sessions": [{ "id": "...", "root": "...", "startedAt": "...", "lastActiveAt": "...", "instance": { "id": "...", "name": "...", "path": "...", "state": "active" }, "host": { "id": "local", "name": "hub" } }],
+  "sessions": [
+    {
+      "id": "...",
+      "root": "...",
+      "startedAt": "...",
+      "lastActiveAt": "...",
+      "instance": { "id": "...", "name": "...", "path": "...", "state": "active" },
+      "host": { "id": "local", "name": "hub" }
+    }
+  ],
   "hosts": [{ "id": "local", "name": "hub", "status": "ok", "scannedAt": "2026-01-01T00:00:00.000Z" }]
 }
 ```
@@ -169,15 +178,15 @@ Each event has the name `tree`, and its data is the whole state:
 
 `bytes` is the memory of the process itself. `total` adds all its descendants. A process can also have `target`. Read [The process labels](session-files.md#the-process-labels). If the tree has more than 200 processes, the event has `truncated: true`. The node then keeps the processes with the largest `bytes`, each with all its parents. Each `total` still counts the processes that were cut.
 
-| `status` | Meaning |
-|---|---|
-| `loading` | The hub has no sample yet. |
-| `ok` | `processes` is the tree. |
-| `ended` | The session has no running-session file, or the node does not know the instance. |
-| `error` | The node could not read the processes, one read took more than 3 seconds, or the reader found no process for the root of the running-session file. It is also the status when the node answers the watch with a status other than 2xx, 404 or 429. |
-| `offline` | The node is not online. |
-| `unsupported` | The node answers 404 to the watch. It is older than the hub. The hub then stops the watch calls to that node until its presence changes, for example when it restarts after an update. |
-| `busy` | The node already holds its limit of process watches. |
+| `status`      | Meaning                                                                                                                                                                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `loading`     | The hub has no sample yet.                                                                                                                                                                                                                         |
+| `ok`          | `processes` is the tree.                                                                                                                                                                                                                           |
+| `ended`       | The session has no running-session file, or the node does not know the instance.                                                                                                                                                                   |
+| `error`       | The node could not read the processes, one read took more than 3 seconds, or the reader found no process for the root of the running-session file. It is also the status when the node answers the watch with a status other than 2xx, 404 or 429. |
+| `offline`     | The node is not online.                                                                                                                                                                                                                            |
+| `unsupported` | The node answers 404 to the watch. It is older than the hub. The hub then stops the watch calls to that node until its presence changes, for example when it restarts after an update.                                                             |
+| `busy`        | The node already holds its limit of process watches.                                                                                                                                                                                               |
 
 The first event comes at once. The hub then sends an event for each change. A sample that differs only in `scannedAt` is not sent again. The hub also sends keepalive comments. While at least one stream is open for a session, the hub calls the watch route of the node at once and then every 20 seconds, except after a 404. All viewers of one session share this watch.
 
@@ -236,7 +245,7 @@ The hub keeps the keys in a vault: each key is sealed to one vault key. Each unl
 
 - `GET /targets` has the role `write`. The answer is 200 with the list of targets.
 - A target has `id`, `address`, `port`, `account`, `systemType`, `nodes` and `state`. It can have `managedHost`, `keyFile`, `hostKey`, `keyFingerprint` and the provisioner fields.
-- `POST /targets` has the role `admin`. The body needs `id`, `account`, `systemType` and `nodes`. The `systemType` is `linux`, `windows`, `synology` or `dropbear`.
+- `POST /targets` has the role `admin`. The body needs `id`, `account`, `systemType` and `nodes`. A node that the hub does not know gets 400. A hub that runs no sessions does not know `local`. The `systemType` is `linux`, `windows`, `synology` or `dropbear`.
 - The body can have `managedHost`, `keyFile`, `address` and `port`. The default `port` is 22. A managed `linux` target without `keyFile` gets `authorized_keys.claude-rc`. The `keyFile` `authorized_keys` stores no key file. A target needs an `address`, or a `managedHost` from which the hub takes it.
 - For `managedHost` set to `local`, the hub cannot tell the address, so it uses the source address of `local`. Without one, the answer is 400.
 - The answer is 201 with the target. A bad body gets 400. An `id` that exists gets 409.
@@ -299,7 +308,7 @@ A node serves its SSH routes under `/api/ssh`, with bearer token authentication.
 - `POST /reset` ends every grant on the node. The answer is 204.
 - `POST /scan` takes `{address, port}`. The answer is 200 `{keys}`, a list of `{line, fingerprint}`. A bad field gets 400.
 - `GET /hostkey` answers 200 `{keys}` with the host key of the node.
-- `POST /authorize` takes `{account, systemType, line, keyFile?}`. It adds the key line to the key file of the account. The answer is 204. If the body has `keyFile`, the answer is 200 `{keyFile}`. For a `linux` target with a key file other than `authorized_keys`, the answer is 200 `{keyFile, sshdCheck}`. A root node first asks sshd for the list of the account. If the list does not name the file, the answer is 400. A node that is not root answers `skipped`.
+- `POST /authorize` takes `{account, systemType, line, keyFile?}`. It adds the key line to the key file of the account. An account that the [run-as policy](configuration.md#run-as-policy) does not allow gets 403. The answer is 204. If the body has `keyFile`, the answer is 200 `{keyFile}`. For a `linux` target with a key file other than `authorized_keys`, the answer is 200 `{keyFile, sshdCheck}`. A root node first asks sshd for the list of the account. If the list does not name the file, the answer is 400. A node that is not root answers `skipped`.
 - `POST /deauthorize` takes `{account, systemType, id, key, keyFile?}`. It removes the key line. The answer is 200 `{result}` with `removed` or `not-found`.
 - Both managed routes answer 400 for a bad field or an account with no profile. If the script fails, they answer 500.
 
@@ -352,12 +361,13 @@ A node serves these routes under `/api/sudo`, with bearer token authentication. 
 
 ## Push routes
 
-The push routes are under `/api/push` and `/cli/api/push`. They register a device for push notifications. If push is not built in, the hub has no push routes. The role `read` is enough for all three routes. Only devices of admins get the messages about SSH and sudo requests.
+The push routes are under `/api/push` and `/cli/api/push`. They register a device for push notifications. If push is not built in, the hub has no push routes. The role `read` is enough for all routes except `POST /test`, which needs `admin`. Only devices of admins get the messages about SSH and sudo requests.
 
 - `GET /key` answers 200 `{key}`. The `key` is the public VAPID key in base64url text. The browser needs it to subscribe.
 - `POST /subscribe` takes `{endpoint, keys: {p256dh, auth}}` and stores the subscription of the caller, with the role of the login. A repeated call for the same endpoint updates the role. The answer is 204.
 - A missing field gets 400. An `endpoint` that is not an `https` URL gets 400. An `endpoint` of more than 2048 characters or a key of more than 256 gets 400. A failed save gets 500. Each user can have at most 20 subscriptions.
 - `POST /unsubscribe` takes `{endpoint}`. The answer is 204. A subscription that does not exist gets 404.
+- `POST /test` has no body. It sends a test notification to each device of the caller, and to no other device. The answer is 200 `{sent, failed}`. `sent` counts the devices that the push services accepted the message for. That does not prove that a device showed it. A device that its push service does not know any more counts as `failed`, and the hub forgets it.
 - Each write writes one audit line with the user and the path. The line has no endpoint and no key.
 
 ## SSH provisioner routes

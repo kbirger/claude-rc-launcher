@@ -8,7 +8,7 @@ import type { PushOwner, PushService, PushSubscriptionJson } from "../../PushSer
 
 /** What the router puts on the context for these handlers. */
 export interface PushVariables {
-  pushService: Pick<PushService, "publicKey" | "subscribe" | "unsubscribe">;
+  pushService: Pick<PushService, "publicKey" | "subscribe" | "unsubscribe" | "sendTest">;
   /** The name of the user of the request. */
   pushUser: (context: Context) => string;
   /** Where the audit lines go. */
@@ -76,4 +76,15 @@ export const unsubscribe: Route = async (context) => {
   if (!removed) throw new HttpError(404, "no such subscription");
 
   return context.body(null, 204);
+};
+
+/** Sends a test notification to the devices of the caller. The answer counts them: `{sent, failed}`. */
+export const sendTest: Route = async (context) => {
+  const { pushService, pushUser } = context.var;
+
+  try {
+    return context.json(await pushService.sendTest(pushUser(context)));
+  } catch {
+    throw new HttpError(500, "the test notification could not be sent");
+  }
 };

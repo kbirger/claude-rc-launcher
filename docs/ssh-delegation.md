@@ -1049,6 +1049,8 @@ A Windows node can host sessions that ask for access. The steps are the same as 
 - `Host key verification failed` for `ssh <target>`: the server has another host key than the pinned one. If you changed the server, pin the new key. If not, find out why before you connect.
 - `the data to sign is not an SSH login`: a program tried to sign something else with the key of a grant. The hub signs only logins.
 - `the node has no user switch`: the node cannot run the install script as the account of the target. Install the line by hand.
+- `run-as not allowed on this node`, or `the account is an administrator, and instance.allowed_run_as of this node has no (admin) entry for it`: the node does not allow a key for this account. Add the account to `instance.allowed_run_as` of the node, or use another account. Read [Run-as policy](configuration.md#run-as-policy).
+- `run-as not allowed for this person`: the identity provider does not list the account for you.
 - `the unlock does not open the key`: the passphrase or the passkey is wrong. Unlock again.
 - `the unlock methods changed: approve again`: someone added, removed or rotated an unlock method during your approval. Approve again.
 - A new key fails with 409 on a hub from before the vault: move the keys to the vault first. Read [Move from keys.json to the vault](#move-from-keysjson-to-the-vault).

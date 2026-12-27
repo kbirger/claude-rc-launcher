@@ -269,7 +269,7 @@ Active SSH grants end, as on any restart.
 
 ### Hub in its own account
 
-A hub can run in an account that has no sessions. Then no session can read the hub key, the SSH vault or the login secrets, and neither the hub nor the node of that machine runs as root. Use it for a new hub. **This setup has not been verified on a real host with systemd yet.**
+A hub can run in an account that has no sessions. Then no session can read the hub key, the SSH vault or the login secrets, and neither the hub nor the node of that machine runs as root. Use it for a new hub. It was tested on one host with systemd, beside another hub: the install, the restart, SSH maintenance through a node, updates and their rollback. The login through authentik, a sudo approval and a reboot were not part of that test.
 
 Put `deploy/claude-rc-launcher.hub.user.service` and the example config next to the script, as in the repository. Then run, as root:
 
@@ -287,7 +287,7 @@ The flags for authentik and `--trusted-network` work as for any hub. With `--tru
 
 The script:
 
-1. Makes the account, if it is new: a system account without a password, a login shell or another group, with the home `/var/lib/<name>` (mode 700).
+1. Makes the account, if it is new: a system account without a password, a login shell or another group, with the home `/var/lib/<name>` (mode 700). It gets a user number from 500 to 899 that no account and no running process has. A container without user namespaces shares the user numbers of the machine, and many images use 999 and the numbers just below. With `--user`, the script warns if a process in a container has the number of the account.
 2. Puts the binary, the unit, the config and the state in the home of the account, in the layout of a [single-user node](#single-user-node). The config has `local_node = "none"`. Read [A hub without sessions](configuration.md#a-hub-without-sessions).
 3. Runs `loginctl enable-linger` for the account, so that the hub starts at boot.
 

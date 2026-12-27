@@ -3,6 +3,7 @@
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { onMount } from "svelte";
   import { createPushSubscriptionModel } from "./subscription.svelte";
+  import TestNotification from "./TestNotification.svelte";
 
   // A switch that makes this browser receive the push notifications for the role of the user. It says so when the
   // browser cannot do push. The subscription model holds the state and the permission flow.
@@ -40,6 +41,9 @@
     {/if}
     {#if model.problem}
       <p role="alert" class="text-sm text-destructive">{model.problem}</p>
+    {/if}
+    {#if canAdmin && model.on}
+      <TestNotification />
     {/if}
   </section>
 {:else}

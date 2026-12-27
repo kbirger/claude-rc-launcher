@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, readFile, rm, stat, symlink, writeFile, mkdir, chmod, lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deprovisionScript, provisionScript } from "../../src/ssh/provision";
+import { ADMIN_REFUSED, deprovisionScript, provisionScript } from "../../src/ssh/provision";
 
 const LINE = 'from="192.168.1.103",restrict ssh-ed25519 AAAAC3Nza claude-rc:nas';
 // A cold pwsh start can take seconds on a CI runner.
@@ -187,6 +187,14 @@ describe("provisionScript", () => {
     expect(script).toContain("S-1-5-32-544");
     expect(script).toContain("administrators_authorized_keys");
     expect(script).not.toContain("Split-Path -Parent $env:USERPROFILE");
+  });
+
+  test("the windows script with refuseAdmin stops for an administrator before it writes", () => {
+    const { script } = provisionScript("windows", LINE, { account: "alice", refuseAdmin: true });
+    const stop = script.indexOf(`if ($admin) { throw 'the account ${ADMIN_REFUSED}' }`);
+    expect(stop).toBeGreaterThan(script.indexOf("$admin = "));
+    expect(stop).toBeLessThan(script.indexOf("New-Item"));
+    expect(provisionScript("windows", LINE, { account: "alice" }).script).not.toContain(ADMIN_REFUSED);
   });
 });
 
