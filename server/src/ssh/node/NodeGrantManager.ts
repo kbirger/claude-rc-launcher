@@ -7,7 +7,7 @@ import type { SshRun, SshRunner } from "../sshrunner";
 import { ensureTopFolder, MAX_SOCKET_PATH, removeQuietly } from "./files";
 import type { Chown } from "./files";
 import type { GrantAgentOptions } from "./GrantAgent";
-import { grantConfig, knownHostsLine } from "./grantconfig";
+import { endedConfig, grantConfig, knownHostsLine } from "./grantconfig";
 import type { GrantPlatform, GrantSetup, Owner } from "./GrantPlatform";
 import type { GrantTable } from "./GrantTable";
 import type { PendingSigns } from "./PendingSigns";
@@ -16,6 +16,8 @@ import type { AccessResult } from "./SshBroker";
 const SIGNATURE_LEN = 64;
 /** The files of one grant in the folder of its instance. */
 const GRANT_SUFFIXES = [".sock", ".config", ".known_hosts", ".pub"];
+/** How many config files of ended grants stay. A start of the node removes them all. */
+const MAX_ENDED = 50;
 
 /** A rule of the grants of a node refused a request. The routes answer with `status` and the message. */
 export class NodeGrantError extends Error {
@@ -85,7 +87,9 @@ export interface NodeGrantDeps {
 interface Grant {
   targetId: string;
   /** The agent and the folder of the instance with the three files. Missing for a grant that a connection started. */
-  own?: { agent: GrantAgentLike; folder: string };
+  own?: { agent: GrantAgentLike; folder: string; owner?: Owner };
+  /** True once a session of an instance has the path of the config file. */
+  handedOut?: boolean;
   /** True for a grant of the hub itself, which no instance asked for. */
   maintenance: boolean;
 }
@@ -102,6 +106,8 @@ function grantFilePath(folder: string, grantId: string, suffix: string): string 
  */
 export class NodeGrantManager {
   private readonly grants = new Map<string, Grant>();
+  /** The config files that tell a session that its grant ended, oldest first. */
+  private readonly ended: string[] = [];
 
   constructor(private readonly deps: NodeGrantDeps) {}
 
@@ -127,7 +133,7 @@ export class NodeGrantManager {
    */
   async open(request: GrantRequest): Promise<Partial<AccessResult>> {
     if (request.trigger === "connect") return this.openForConnection(request);
-    const { dir, platform, broker } = this.deps;
+    const { dir, platform } = this.deps;
     const folder = join(dir, request.instanceId);
     this.requireOpenable(request, folder);
 
@@ -135,7 +141,8 @@ export class NodeGrantManager {
     if (!setup.ok) throw new NodeGrantError(409, setup.reason);
     const agent = this.makeAgent(request, folder, setup.owner);
     const maintenance = request.instanceId === MAINTENANCE_INSTANCE;
-    this.grants.set(request.grantId, { targetId: request.targetId, own: { agent, folder }, maintenance });
+    const own = { agent, folder, ...(setup.owner ? { owner: setup.owner } : {}) };
+    this.grants.set(request.grantId, { targetId: request.targetId, own, maintenance });
     let result: AccessResult;
 
     try {
@@ -147,14 +154,20 @@ export class NodeGrantManager {
 
     // Before the broker lets the waiting logins go on: they look for the grant. It can also have ended by now.
     if (this.grants.has(request.grantId)) this.deps.table.add(request);
+    if (request.requestId !== undefined) await this.handOut(request.grantId, request.requestId, result);
+    return result;
+  }
 
-    if (request.requestId !== undefined && !broker.activate(request.requestId, result)) {
+  /** Gives the files of a grant to the session that asked. Without that session, the grant ends and this is a 409. */
+  private async handOut(grantId: string, requestId: string, result: AccessResult): Promise<void> {
+    if (!this.deps.broker.activate(requestId, result)) {
       // The request ended while the agent started.
-      await this.close(request.grantId);
+      await this.close(grantId);
       throw new NodeGrantError(409, NO_WAITING_REQUEST);
     }
 
-    return result;
+    const grant = this.grants.get(grantId);
+    if (grant) grant.handedOut = true;
   }
 
   /** Records a grant for the agent of its instance, then lets the waiting logins go on. */
@@ -235,7 +248,10 @@ export class NodeGrantManager {
     return { socket, config, endsAt: request.endsAt, ...(setup.sshPath ? { ssh: setup.sshPath } : {}) };
   }
 
-  /** Ends a grant: its sign requests fail, its agent stops and its files go. An unknown id is ignored. */
+  /**
+   * Ends a grant: its sign requests fail, its agent stops and its files go. A session that got the config file finds one
+   * in its place that says that the access ended. An unknown id is ignored.
+   */
   async close(grantId: string): Promise<void> {
     const grant = this.grants.get(grantId);
     if (!grant) return;
@@ -248,6 +264,19 @@ export class NodeGrantManager {
     await agent.stop();
     // The folder of the instance stays.
     await Promise.all(GRANT_SUFFIXES.map((suffix) => removeQuietly(grantFilePath(folder, grantId, suffix))));
+    if (grant.handedOut && !this.deps.platform.windows) await this.leaveNote(grantId, grant.targetId, grant.own);
+  }
+
+  /** Writes the config file that says that the grant ended. A failure is ignored: the session then misses the reason. */
+  private async leaveNote(
+    grantId: string,
+    targetId: string,
+    { folder, owner }: { folder: string; owner?: Owner },
+  ): Promise<void> {
+    const path = grantFilePath(folder, grantId, ".config");
+    await this.deps.platform.writePrivate(path, endedConfig(targetId), owner).catch(() => {});
+    this.ended.push(path);
+    for (const old of this.ended.splice(0, this.ended.length - MAX_ENDED)) await removeQuietly(old);
   }
 
   /** Ends every grant. Every waiting sign request and every login that waits for the owner fails first. */

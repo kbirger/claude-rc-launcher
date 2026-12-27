@@ -457,8 +457,13 @@ describe("SSH delegation with a real sshd", () => {
       // Revoke ends it: the socket is gone and the next sign-in fails.
       expect((await call("POST", `/grants/${pending.id}/revoke`)).status).toBe(200);
       await until(() => !existsSync(agentSocket), "agent socket removed");
+      await until(
+        () => existsSync(sshConfig) && readFileSync(sshConfig, "utf8").includes("ended"),
+        "the config file that says that the access ended",
+      );
       const second = await ssh();
       expect(second.code).not.toBe(0);
+      expect(second.output).toContain(`The SSH access to ${TARGET} has ended`);
 
       // A second request with a wrong passphrase is refused and the grant stays pending.
       const again = talk(controlSocket, `{"op":"request","targetId":"${TARGET}"}\n`);

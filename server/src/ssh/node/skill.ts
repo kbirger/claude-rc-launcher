@@ -57,7 +57,7 @@ To give the owner a reason or a number of minutes with the request, do steps 1 a
 - There is nothing to clean up. The access ends at the end time or when the owner revokes it. Do not leave connections, tunnels or ControlMaster sessions open.
 - The access gives the full power of the account on the target. Run only the commands that the task of the owner needs. Prefer read-only commands. Say so before you change anything on the target.
 - Never look for, copy or print keys. Never try other credentials or your own SSH keys.
-- If ssh says that the access ended or the socket is gone, the grant is over. Ask again only if the owner agrees.
+- If ssh says that the access has ended, that its config file does not exist or that the socket is gone, the grant is over. The owner revoked it, or its time ran out. Ask again only if the owner agrees.
 - If ssh says \`Host key verification failed\`, stop and tell the owner. Never change the host key checks.
 
 ## Messages
@@ -70,6 +70,7 @@ To give the owner a reason or a number of minutes with the request, do steps 1 a
 | \`SSH access is not turned on for this instance\` | Tell the owner to turn on \`Allow SSH requests\` for this instance. |
 | \`no answer from the hub\` | The request timed out. The owner did not answer in 10 minutes. Report it and stop. |
 | \`the unlock does not open the key\` | This is a problem on the side of the owner. Tell the owner. |
+| \`The SSH access to <target> has ended\` | The owner revoked the access, or its time ran out. Ask again only if the owner agrees. |
 | \`the grant ended: denied\` | The owner denied the request. Report it and stop. Do not ask again. |
 `;
 

@@ -364,6 +364,8 @@ Approve within about 2 minutes. The target closes a login that takes too long. T
 
 A Windows node does not have this yet. Its sessions use `claude-rc ssh request`.
 
+When a grant of `claude-rc ssh request` ends, for example because you revoke it, the next `ssh -F` of the session on a Linux node prints `The SSH access to <target> has ended`.
+
 #### What the way needs
 
 - The instance has Allow SSH requests on, and it runs as the account of the node service. An instance that runs as another account uses `claude-rc ssh request`.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { NodeEvent } from "../../../src/hosts/NodeStreamState";
@@ -438,6 +438,35 @@ describe("NodeGrantManager signs", () => {
     expect((await firstFails).message).toBe("the grant ended");
     grants.settleSign(signIdOf(1), { signature: new Uint8Array(64) });
     expect(await second).toEqual(new Uint8Array(64));
+  });
+
+  test("the config file of a session says that the access ended, and only the last 50 of them stay", async () => {
+    const grants = manager();
+    const folder = join(dir, "inst1");
+
+    for (let count = 0; count < 52; count++) {
+      const [grantId, requestId] = [`g${count}`, `r${count}`];
+      broker.waiting.add(requestId);
+      await grants.open(request({ grantId, requestId }));
+      await grants.close(grantId);
+    }
+
+    const files = await readdir(folder);
+    expect(files).toHaveLength(50);
+    expect(files).not.toContain("g1.config");
+    expect(files).toContain("g2.config");
+    expect(await readFile(join(folder, "g51.config"), "utf8")).toContain("The SSH access to web1 has ended");
+  });
+
+  test("a grant that no session asked for, and any grant on Windows, leaves no file", async () => {
+    const grants = manager();
+    await grants.open(request());
+    await grants.close("g1");
+    platform.windows = true;
+    broker.waiting.add("r2");
+    await grants.open(request({ grantId: "g2", requestId: "r2" }));
+    await grants.close("g2");
+    expect(await readdir(join(dir, "inst1"))).toEqual([]);
   });
 
   test("reset fails every sign request with the reset reason and ends every grant", async () => {
