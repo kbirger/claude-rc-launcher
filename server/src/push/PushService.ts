@@ -47,6 +47,12 @@ export interface PushMessage {
   close?: boolean;
 }
 
+/** What became of a test notification: how many devices the push services accepted it for, and how many not. */
+export interface PushTestResult {
+  sent: number;
+  failed: number;
+}
+
 export type PushTransport = (
   sub: PushSubscriptionJson,
   payload: string,
@@ -61,6 +67,14 @@ const VAPID_VERSION = 1;
 const SUBSCRIPTIONS_VERSION = 2;
 const TTL_SECONDS = 600;
 const TIMEOUT_MS = 10_000;
+const TEST_MESSAGE: Omit<PushMessage, "tag"> = {
+  title: "Test notification",
+  body: "Notifications from the hub reach this device.",
+  url: "/settings/notifications",
+};
+
+/** The push service does not know this device any more. */
+const isGone = (status: number): boolean => status === 404 || status === 410;
 
 interface Vapid {
   publicKey: string;
@@ -221,42 +235,61 @@ export class PushService {
   /** Sends the message to the stored subscriptions of the audience. A dead entry (404, 410) is deleted. Never rejects. */
   async send(message: PushMessage, audience: PushAudience): Promise<void> {
     try {
-      const vapid = { ...(await this.loadVapid()), subject: this.subject };
       const all = await this.exclusive(() => Promise.resolve([...this.loadSubs().values()].flat()));
-      const receivers = all.filter((sub) => atLeast(sub.role, audience.role));
-      const payload = JSON.stringify(message);
-      const dead = new Set<string>();
-      await Promise.all(
-        receivers.map(async ({ endpoint, keys }) => {
-          const sub: PushSubscriptionJson = { endpoint, keys };
-          const host = logToken(hostOf(sub.endpoint));
-
-          try {
-            const { status } = await this.transport(sub, payload, vapid, {
-              urgency: message.close === true ? "normal" : "high",
-            });
-            if (status === 404 || status === 410) dead.add(sub.endpoint);
-            this.audit(`audit push send host=${host} status=${status}`);
-          } catch (error) {
-            this.audit(`audit push send host=${host} failed=${logToken(errorToken(error))}`);
-          }
-        }),
+      await this.deliver(
+        message,
+        all.filter((sub) => atLeast(sub.role, audience.role)),
       );
-
-      if (dead.size > 0) {
-        await this.exclusive(async () => {
-          const subs = this.loadSubs();
-          for (const [user, list] of subs)
-            subs.set(
-              user,
-              list.filter((item) => !dead.has(item.endpoint)),
-            );
-          await this.saveSubs(subs);
-        });
-      }
     } catch (error) {
       this.audit(`audit push send failed=${logToken(errorToken(error))}`);
     }
+  }
+
+  /**
+   * Sends a test notification to the devices of this user only, and counts the answers of the push services. Each test
+   * has its own tag, so that a second one makes a sound again. Unlike `send`, it rejects when the hub cannot send.
+   */
+  async sendTest(userId: string): Promise<PushTestResult> {
+    const own = await this.exclusive(() => Promise.resolve([...(this.loadSubs().get(userId) ?? [])]));
+    const accepted = await this.deliver({ ...TEST_MESSAGE, tag: `test-${randomBytes(6).toString("hex")}` }, own);
+    return { sent: accepted, failed: own.length - accepted };
+  }
+
+  /** Sends the message to these devices and deletes the dead entries. Returns how many the push services accepted. */
+  private async deliver(message: PushMessage, receivers: PushSubscriptionJson[]): Promise<number> {
+    const vapid = { ...(await this.loadVapid()), subject: this.subject };
+    const payload = JSON.stringify(message);
+    const urgency = message.close === true ? "normal" : "high";
+    const statuses = await Promise.all(
+      receivers.map(async ({ endpoint, keys }) => {
+        const host = logToken(hostOf(endpoint));
+
+        try {
+          const { status } = await this.transport({ endpoint, keys }, payload, vapid, { urgency });
+          this.audit(`audit push send host=${host} status=${status}`);
+          return { endpoint, status };
+        } catch (error) {
+          this.audit(`audit push send host=${host} failed=${logToken(errorToken(error))}`);
+          return { endpoint, status: 0 };
+        }
+      }),
+    );
+    await this.forget(new Set(statuses.filter(({ status }) => isGone(status)).map(({ endpoint }) => endpoint)));
+    return statuses.filter(({ status }) => status >= 200 && status < 300).length;
+  }
+
+  /** Deletes the entries of dead endpoints. */
+  private async forget(dead: Set<string>): Promise<void> {
+    if (dead.size === 0) return;
+    await this.exclusive(async () => {
+      const subs = this.loadSubs();
+      for (const [user, list] of subs)
+        subs.set(
+          user,
+          list.filter((item) => !dead.has(item.endpoint)),
+        );
+      await this.saveSubs(subs);
+    });
   }
 
   private exclusive<T>(task: () => Promise<T>): Promise<T> {

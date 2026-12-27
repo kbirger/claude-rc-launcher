@@ -115,7 +115,16 @@ The live part of each session in the session list has the field `background`. It
 
 ```json
 {
-  "sessions": [{ "id": "...", "root": "...", "startedAt": "...", "lastActiveAt": "...", "instance": { "id": "...", "name": "...", "path": "...", "state": "active" }, "host": { "id": "local", "name": "hub" } }],
+  "sessions": [
+    {
+      "id": "...",
+      "root": "...",
+      "startedAt": "...",
+      "lastActiveAt": "...",
+      "instance": { "id": "...", "name": "...", "path": "...", "state": "active" },
+      "host": { "id": "local", "name": "hub" }
+    }
+  ],
   "hosts": [{ "id": "local", "name": "hub", "status": "ok", "scannedAt": "2026-01-01T00:00:00.000Z" }]
 }
 ```
@@ -169,15 +178,15 @@ Each event has the name `tree`, and its data is the whole state:
 
 `bytes` is the memory of the process itself. `total` adds all its descendants. A process can also have `target`. Read [The process labels](session-files.md#the-process-labels). If the tree has more than 200 processes, the event has `truncated: true`. The node then keeps the processes with the largest `bytes`, each with all its parents. Each `total` still counts the processes that were cut.
 
-| `status` | Meaning |
-|---|---|
-| `loading` | The hub has no sample yet. |
-| `ok` | `processes` is the tree. |
-| `ended` | The session has no running-session file, or the node does not know the instance. |
-| `error` | The node could not read the processes, one read took more than 3 seconds, or the reader found no process for the root of the running-session file. It is also the status when the node answers the watch with a status other than 2xx, 404 or 429. |
-| `offline` | The node is not online. |
-| `unsupported` | The node answers 404 to the watch. It is older than the hub. The hub then stops the watch calls to that node until its presence changes, for example when it restarts after an update. |
-| `busy` | The node already holds its limit of process watches. |
+| `status`      | Meaning                                                                                                                                                                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `loading`     | The hub has no sample yet.                                                                                                                                                                                                                         |
+| `ok`          | `processes` is the tree.                                                                                                                                                                                                                           |
+| `ended`       | The session has no running-session file, or the node does not know the instance.                                                                                                                                                                   |
+| `error`       | The node could not read the processes, one read took more than 3 seconds, or the reader found no process for the root of the running-session file. It is also the status when the node answers the watch with a status other than 2xx, 404 or 429. |
+| `offline`     | The node is not online.                                                                                                                                                                                                                            |
+| `unsupported` | The node answers 404 to the watch. It is older than the hub. The hub then stops the watch calls to that node until its presence changes, for example when it restarts after an update.                                                             |
+| `busy`        | The node already holds its limit of process watches.                                                                                                                                                                                               |
 
 The first event comes at once. The hub then sends an event for each change. A sample that differs only in `scannedAt` is not sent again. The hub also sends keepalive comments. While at least one stream is open for a session, the hub calls the watch route of the node at once and then every 20 seconds, except after a 404. All viewers of one session share this watch.
 
@@ -342,12 +351,13 @@ A node serves these routes under `/api/sudo`, with bearer token authentication. 
 
 ## Push routes
 
-The push routes are under `/api/push` and `/cli/api/push`. They register a device for push notifications. If push is not built in, the hub has no push routes. The role `read` is enough for all three routes. Only devices of admins get the messages about SSH and sudo requests.
+The push routes are under `/api/push` and `/cli/api/push`. They register a device for push notifications. If push is not built in, the hub has no push routes. The role `read` is enough for all routes except `POST /test`, which needs `admin`. Only devices of admins get the messages about SSH and sudo requests.
 
 - `GET /key` answers 200 `{key}`. The `key` is the public VAPID key in base64url text. The browser needs it to subscribe.
 - `POST /subscribe` takes `{endpoint, keys: {p256dh, auth}}` and stores the subscription of the caller, with the role of the login. A repeated call for the same endpoint updates the role. The answer is 204.
 - A missing field gets 400. An `endpoint` that is not an `https` URL gets 400. An `endpoint` of more than 2048 characters or a key of more than 256 gets 400. A failed save gets 500. Each user can have at most 20 subscriptions.
 - `POST /unsubscribe` takes `{endpoint}`. The answer is 204. A subscription that does not exist gets 404.
+- `POST /test` has no body. It sends a test notification to each device of the caller, and to no other device. The answer is 200 `{sent, failed}`. `sent` counts the devices that the push services accepted the message for. That does not prove that a device showed it. A device that its push service does not know any more counts as `failed`, and the hub forgets it.
 - Each write writes one audit line with the user and the path. The line has no endpoint and no key.
 
 ## SSH provisioner routes

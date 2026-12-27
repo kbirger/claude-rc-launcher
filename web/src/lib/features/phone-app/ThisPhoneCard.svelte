@@ -7,6 +7,7 @@
   import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { hostsQuery } from "../hosts";
+  import TestNotification from "../push/TestNotification.svelte";
   import {
     authentikApproves,
     catchUpMutation,
@@ -21,7 +22,8 @@
   // Inside the app shell, the Phone app page is about this phone: whether it approves SSH requests and sudo commands,
   // its notifications, and the app's login. The app does each step itself; the page only asks and shows the state.
   // The add of this phone as a sudo device needs one approval: authentik's page in a Chrome tab, or another phone.
-  let { shell }: { shell: ThisPhoneShell } = $props();
+  // Only an admin gets messages, so only an admin can ask for a test notification.
+  let { shell, canAdmin }: { shell: ThisPhoneShell; canAdmin: boolean } = $props();
 
   // The bridge client does not change while the page is open.
   // svelte-ignore state_referenced_locally
@@ -167,6 +169,9 @@
         />
         <Label for="{uid}-push">Notifications for requests</Label>
       </div>
+      {#if canAdmin && status.push}
+        <TestNotification />
+      {/if}
       <div class="flex flex-wrap gap-2">
         {#if status.joined}
           <Button variant="outline" size="touch" disabled={model.busy} onclick={model.leave}>Leave</Button>
