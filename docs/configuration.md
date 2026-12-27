@@ -52,7 +52,7 @@ Register that redirect URI with your OIDC provider. `--local` is an error on a n
 | `instance.scope` | `system` | `system`, or `user`: a single-user node that runs as `service_user` with `systemctl --user` (see "User scope" below) |
 | `instance.unit_dir` | `/etc/systemd/system`, or `<service_home>/.config/systemd/user` for user scope | Where unit files are written |
 | `instance.service_user` | `root` | `User=` of generated units |
-| `instance.allowed_run_as` | `["*"]` when the node runs as root, and on Windows; else `[service_user]` | The accounts that the node runs sessions as, or `["*"]` alone for every account it can switch to. Also holds for the service user. Read [Run-as policy](#run-as-policy) |
+| `instance.allowed_run_as` | `["*"]` when the node runs as root, and on Windows; else `[service_user]` | The accounts that the node runs sessions as and installs SSH keys for, or `["*"]` alone for every account it can switch to. Also holds for the service user. Read [Run-as policy](#run-as-policy) |
 | `instance.service_home` | `/root` or `/home/<service_user>` | `HOME` of instances |
 | `instance.service_path` | `<service_home>/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` | `PATH` of instances |
 | `instance.ssh_auth_sock` | unset | Path to an ssh-agent socket. If set, emitted as `Environment=SSH_AUTH_SOCK=...` in every generated unit |
@@ -215,8 +215,13 @@ person. To get that protection, set `allowed_run_as` without `root` and use a `s
 On a Windows node with an administrator service account, the `<account> (admin)` entry is a name of its own. When you
 set `allowed_run_as` there, list it to keep offering it, for example `allowed_run_as = ["alice", "alice (admin)"]`.
 
-SSH delegation does not use this policy yet: a managed key install for an account is limited by the admin role only.
-Read [SSH delegation](ssh-delegation.md).
+The policy also holds for the [SSH keys](ssh-delegation.md) that the hub installs on a node as a managed target. A key
+gives a login as the account, as a session does, so the install for an account outside the two lists gets the same 403.
+On a Windows node, an SSH login of an administrator has the full rights of the account. An install for an
+administrator therefore needs its `(admin)` entry on the list. The name must be written as in the target.
+
+A key that was installed before you set the list stays in the key file. Retire the target to remove it: the node allows
+the removal for every account.
 
 ## What a generated unit looks like
 

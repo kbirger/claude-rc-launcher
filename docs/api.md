@@ -296,7 +296,7 @@ A node serves its SSH routes under `/api/ssh`, with bearer token authentication.
 - `POST /reset` ends every grant on the node. The answer is 204.
 - `POST /scan` takes `{address, port}`. The answer is 200 `{keys}`, a list of `{line, fingerprint}`. A bad field gets 400.
 - `GET /hostkey` answers 200 `{keys}` with the host key of the node.
-- `POST /authorize` takes `{account, systemType, line, keyFile?}`. It adds the key line to the key file of the account. The answer is 204. If the body has `keyFile`, the answer is 200 `{keyFile}`. For a `linux` target with a key file other than `authorized_keys`, the answer is 200 `{keyFile, sshdCheck}`. A root node first asks sshd for the list of the account. If the list does not name the file, the answer is 400. A node that is not root answers `skipped`.
+- `POST /authorize` takes `{account, systemType, line, keyFile?}`. It adds the key line to the key file of the account. An account that the [run-as policy](configuration.md#run-as-policy) does not allow gets 403. The answer is 204. If the body has `keyFile`, the answer is 200 `{keyFile}`. For a `linux` target with a key file other than `authorized_keys`, the answer is 200 `{keyFile, sshdCheck}`. A root node first asks sshd for the list of the account. If the list does not name the file, the answer is 400. A node that is not root answers `skipped`.
 - `POST /deauthorize` takes `{account, systemType, id, key, keyFile?}`. It removes the key line. The answer is 200 `{result}` with `removed` or `not-found`.
 - Both managed routes answer 400 for a bad field or an account with no profile. If the script fails, they answer 500.
 
