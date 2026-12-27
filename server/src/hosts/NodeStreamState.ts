@@ -106,6 +106,8 @@ export class NodeStreamState {
   private rememberStep(stepEvent: NodeTopics["step"]): void {
     if (stepEvent.step === "downloading") {
       this.buffer = [];
+      // A result from before this update says nothing about it.
+      this.authentikCheck = undefined;
       this.current = { step: stepEvent.step, to: stepEvent.to, startedAt: this.now().toISOString() };
     } else if (stepEvent.step === "up-to-date" || stepEvent.step === "failed") {
       this.current = null;
