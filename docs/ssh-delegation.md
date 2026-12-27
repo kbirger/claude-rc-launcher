@@ -395,7 +395,7 @@ The node writes the files again when the hub sends the list of targets. It check
 
 In these cases, the node does not write everything:
 
-- `~/.ssh/config` is a link, or other users can write to it. The node does not change it, and it logs the line to add by hand.
+- `~/.ssh/config` is a link, or other users can write to it. Write access for the main group of the account (mode 664, the default of Debian and Ubuntu) is fine. The node does not change it, and it logs the line to add by hand.
 - A target has a value that `ssh` could read in another way, for example an account with `%`. The node leaves out this target and logs it. Use `claude-rc ssh request` for it.
 - Another node on the same account wrote `config.claude-rc`. The node leaves the files alone and logs one line.
 

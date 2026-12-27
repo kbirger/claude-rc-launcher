@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { CHECK_AGENT, hasInclude, NOT_A_TARGET, probeProblem } from "./clientconfig";
 import type { ConfigCheck, ConfigProbe } from "./clientconfig";
 import { removeQuietly, writeNewFile } from "./files";
-import { entryAt, othersCanWrite, ownEntry } from "./ownedentry";
+import { entryAt, ownEntry, strangersCanWrite } from "./ownedentry";
 
 /** Two states of a file that nobody changed in between. */
 function sameState(before: Stats | undefined, after: Stats | undefined): boolean {
@@ -62,7 +62,7 @@ export class ConfigInclude {
   private async changeable(): Promise<Stats | undefined> {
     const stats = await ownEntry(this.path, "file");
     if (!stats) return undefined;
-    if (othersCanWrite(stats)) throw new Error(`others can write to ${this.path}`);
+    if (strangersCanWrite(stats)) throw new Error(`others can write to ${this.path}`);
     // A rename would part the two names of the file.
     if (stats.nlink > 1) throw new Error(`${this.path} has a second name (a hard link)`);
     return stats;

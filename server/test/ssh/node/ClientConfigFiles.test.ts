@@ -361,6 +361,26 @@ describe("files that are left alone", () => {
     expect(logs).toHaveLength(2);
   });
 
+  test("~/.ssh/config that only the main group of the account can write gets the line and keeps its mode", async () => {
+    await mkdir(ssh, { mode: 0o700 });
+    await writeFile(join(ssh, "config"), "User zed\n");
+    await chmod(join(ssh, "config"), 0o664);
+    await files().apply([target()]);
+    expect(await read("config")).toBe(`${includeLine()}User zed\n`);
+    expect((await stat(join(ssh, "config"))).mode & 0o777).toBe(0o664);
+    expect(logs).toEqual([]);
+  });
+
+  test.skipIf(!IS_ROOT)("~/.ssh/config that another group can write stays as it is", async () => {
+    await mkdir(ssh, { mode: 0o700 });
+    await writeFile(join(ssh, "config"), "User zed\n");
+    await chown(join(ssh, "config"), 0, 4242);
+    await chmod(join(ssh, "config"), 0o664);
+    await files().apply([target()]);
+    expect(await read("config")).toBe("User zed\n");
+    expect(logs).toHaveLength(1);
+  });
+
   test.skipIf(!IS_ROOT)("~/.ssh/config, our file and ~/.ssh of another owner", async () => {
     await mkdir(ssh, { mode: 0o700 });
     await writeFile(join(ssh, "config"), "User zed\n", { mode: 0o600 });

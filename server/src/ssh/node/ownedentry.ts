@@ -4,6 +4,8 @@ import { lstat } from "node:fs/promises";
 // The state of a file or folder in the home of the account, before the node changes it.
 
 const WRITE_FOR_OTHERS = 0o022;
+const WRITE_FOR_GROUP = 0o020;
+const WRITE_FOR_ALL = 0o002;
 
 /** Reads the entry and never follows a link. Undefined when nothing is there. */
 export async function entryAt(path: string): Promise<Stats | undefined> {
@@ -16,6 +18,13 @@ export async function entryAt(path: string): Promise<Stats | undefined> {
 }
 
 export const othersCanWrite = (stats: Stats): boolean => (stats.mode & WRITE_FOR_OTHERS) !== 0;
+
+/**
+ * As `othersCanWrite`, but the main group of this account may write. On Debian and Ubuntu, each account has a group of
+ * its own and new files get mode 664, and `ssh` takes such a config file.
+ */
+export const strangersCanWrite = (stats: Stats): boolean =>
+  (stats.mode & WRITE_FOR_ALL) !== 0 || ((stats.mode & WRITE_FOR_GROUP) !== 0 && stats.gid !== process.getgid?.());
 
 /** The entry, when it is a real file or folder of this account. Undefined when nothing is there, else an error. */
 export async function ownEntry(path: string, kind: "file" | "folder"): Promise<Stats | undefined> {
