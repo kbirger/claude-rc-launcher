@@ -21,12 +21,12 @@ From 1024 px there is no top bar. The sidebar on the left has the logo, the page
 
 On a wider screen, the Sessions list, the Instances page and the Nodes page use a column of up to 1536 px. Their cards are in columns. The number of columns follows the width of the list:
 
-| Width of the list | Columns |
-|---|---|
-| Less than 640 px | 1 |
-| 640 px to 1023 px | 2 |
-| 1024 px to 1439 px | 3 |
-| 1440 px or more | 4 |
+| Width of the list  | Columns |
+| ------------------ | ------- |
+| Less than 640 px   | 1       |
+| 640 px to 1023 px  | 2       |
+| 1024 px to 1439 px | 3       |
+| 1440 px or more    | 4       |
 
 All cards in a row have the same height, and the buttons of each card are on its bottom edge. The other pages, and the page of one session, keep a column of 720 px.
 
@@ -101,22 +101,22 @@ The Instances view has two modes. From the bottom bar it is global: the title is
 
 The row of buttons on each card:
 
-| Button | What it does |
-|---|---|
-| Sessions | Opens the [sessions](#sessions-and-files) of the instance. |
-| Permissions | Opens the [permission rules](#permissions) of the user of the instance. |
-| Pause | Stops the server and keeps the instance. A paused instance does not start after a reboot. |
-| Resume | Starts a paused instance again. |
-| More (three dots) | Opens the menu of the instance. |
+| Button            | What it does                                                                              |
+| ----------------- | ----------------------------------------------------------------------------------------- |
+| Sessions          | Opens the [sessions](#sessions-and-files) of the instance.                                |
+| Permissions       | Opens the [permission rules](#permissions) of the user of the instance.                   |
+| Pause             | Stops the server and keeps the instance. A paused instance does not start after a reboot. |
+| Resume            | Starts a paused instance again.                                                           |
+| More (three dots) | Opens the menu of the instance.                                                           |
 
 The More menu of each card:
 
-| Item | What it does |
-|---|---|
-| Logs | Opens the last lines of the journal of the instance in a dialog. A `read` user also has this item. |
-| Restart | Stops and starts the server. It asks you first. A paused instance has no Restart. |
-| Settings | Opens the [settings](#instance-settings) of the instance. |
-| Stop | Removes the instance. |
+| Item     | What it does                                                                                       |
+| -------- | -------------------------------------------------------------------------------------------------- |
+| Logs     | Opens the last lines of the journal of the instance in a dialog. A `read` user also has this item. |
+| Restart  | Stops and starts the server. It asks you first. A paused instance has no Restart.                  |
+| Settings | Opens the [settings](#instance-settings) of the instance.                                          |
+| Stop     | Removes the instance.                                                                              |
 
 Stop removes the instance. On Linux, the node runs `disable --now` and deletes the unit file. The instance does not come back after a reboot. Stop asks you first. Stop does not delete the folder or the sessions.
 
@@ -361,14 +361,14 @@ The tree updates while the dialog is open. The app closes its stream when you cl
 
 If the dialog has no tree, it says why:
 
-| Text | Meaning |
-|---|---|
-| Loading processes... | No sample has arrived yet. |
-| This session no longer runs. | The session ended. The dialog stays open. |
-| The node is offline. | The hub cannot reach the node. |
-| Update this node to see processes. | The node is older than the hub. Its cards also show no memory. |
+| Text                                       | Meaning                                                                                                                            |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Loading processes...                       | No sample has arrived yet.                                                                                                         |
+| This session no longer runs.               | The session ended. The dialog stays open.                                                                                          |
+| The node is offline.                       | The hub cannot reach the node.                                                                                                     |
+| Update this node to see processes.         | The node is older than the hub. Its cards also show no memory.                                                                     |
 | This node has too many open process trees. | A node serves 8 trees at a time. A place frees about a minute after another tree is closed. The open dialog tries again by itself. |
-| The node could not read the processes. | The read failed or took too long. |
+| The node could not read the processes.     | The read failed or took too long.                                                                                                  |
 
 Users with the role `read` also see the process names and targets. The node never sends a full command line. It shows a target only if it fits strict rules, so many processes have none. The rules lower the risk of showing a secret, but they cannot remove it. Read [The process labels](session-files.md#the-process-labels).
 
@@ -376,11 +376,11 @@ Users with the role `read` also see the process names and targets. The node neve
 
 Open a session to see two tabs: Files and Permissions. The Files tab has three views.
 
-| View | What it lists |
-|---|---|
-| Touched | Files that Claude wrote or edited with its file tools in this session. |
+| View    | What it lists                                                                                                                                                                                                              |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Touched | Files that Claude wrote or edited with its file tools in this session.                                                                                                                                                     |
 | Changed | Files that git shows as changed in the folder since the session started. This includes files that commands made. Git cannot tell who changed a file, so changes by you or by another session in the folder are listed too. |
-| Folder | Every file in the folder of the session. "Show hidden" also lists files whose name starts with a dot. |
+| Folder  | Every file in the folder of the session. "Show hidden" also lists files whose name starts with a dot.                                                                                                                      |
 
 <img src="images/screens/session-touched.png" alt="The Touched view" width="250"> <img src="images/screens/session-changed.png" alt="The Changed view" width="250"> <img src="images/screens/session-folder.png" alt="The Folder view" width="250">
 
@@ -447,12 +447,12 @@ Claude Code asks for approval before it uses some tools. In a Remote Control ses
 
 A permission rule has a list and a pattern. The lists are Allow, Ask and Deny. A pattern is a tool name with an optional specifier, for example `Bash(git status)` or `WebFetch(domain:github.com)`. The rules come from several settings files:
 
-| File | Badge | Path |
-|---|---|---|
-| User | User | `~/.claude/settings.json` of the run-as user. It applies to every project of that user. |
-| Project | Project | `.claude/settings.json` in the folder. It is usually in git. |
-| Local | Local | `.claude/settings.local.json` in the folder. It is usually not in git. |
-| Managed | Managed | The managed settings of the machine. The UI shows them and does not change them. |
+| File    | Badge   | Path                                                                                    |
+| ------- | ------- | --------------------------------------------------------------------------------------- |
+| User    | User    | `~/.claude/settings.json` of the run-as user. It applies to every project of that user. |
+| Project | Project | `.claude/settings.json` in the folder. It is usually in git.                            |
+| Local   | Local   | `.claude/settings.local.json` in the folder. It is usually not in git.                  |
+| Managed | Managed | The managed settings of the machine. The UI shows them and does not change them.        |
 
 A deny rule wins over an ask rule, and an ask rule wins over an allow rule, whatever the file.
 
@@ -533,7 +533,7 @@ Below them are sections that open and close: Targets, Nodes, and on the vault Un
   - Add target. This opens a wizard with these steps: the form, the key, the host key, the install and the test. The key step needs no unlock. The form has an optional Key file field for a managed target of the type `linux` or `synology`. For `linux`, an empty field gives `authorized_keys.claude-rc`. Type `authorized_keys` to use the main file. For `synology`, an empty field gives `authorized_keys`. On the Test step, the wizard can show a note about the sshd check. Read [SSH delegation](ssh-delegation.md#keys-that-a-job-overwrites).
 - Nodes. A switch turns SSH access on for a node. Enter the source address that targets see when the node connects.
 - Unlock methods. Each passkey and the passphrase has a row with its name, the day it was added and the day it was last used. A passkey row has Check my passkey. Add passkey registers a passkey on this device, asks for a test tap if needed, and then asks you to confirm with a method that you have. Add passphrase asks for the passphrase twice and one passkey tap. Remove asks for an unlock with another method. The last method has no Remove, and neither has the last passkey or passphrase while a phone app is left. A phone app has a row too. A phone that asks to join shows with its name, its code and a Confirm button: check that the phone shows the same code, then confirm with a method that you have. The list looks for waiting phones every 5 seconds. Read [Unlock methods](ssh-delegation.md#unlock-methods).
-A link to a target, for example from the command line, opens Targets. On a hub from before the vault, a recovery that an older build started can leave targets that wait for a re-lock. A banner then names how many. Its button opens the recovery flow, which moves every key to the vault.
+  A link to a target, for example from the command line, opens Targets. On a hub from before the vault, a recovery that an older build started can leave targets that wait for a re-lock. A banner then names how many. Its button opens the recovery flow, which moves every key to the vault.
 
 Approve opens a sheet. The sheet shows the node, the instance, the target, the account and a warning about the power of the account. The instance name is a claim of the session. Set the minutes, from 1 to 480, and unlock. The sheet asks for a passkey first, and the browser offers every passkey of the vault. If the vault has a passphrase too, Use the passphrase switches to it.
 
@@ -598,7 +598,7 @@ Open Phone app from Settings in the menu. The page links the latest release, whe
 
 The Android app shows this web UI in a full-screen web view. The web UI finds the app by a bridge object that the app gives only to the hub's own pages, never by the user agent. With no bridge it works exactly as in a browser. Inside the app:
 
-- The Phone app page is This phone: whether the phone approves SSH requests, where its key lives, its notifications switch, Join, Leave, and Log out of the app. The account menu has no Log out.
+- The Phone app page is This phone: whether the phone approves SSH requests, where its key lives, its notifications switch with a button Send a test notification, Join, Leave, and Log out of the app. The account menu has no Log out.
 - Access requests shows Approve with this phone on a pending SSH request when the phone has joined the vault. The app loads the request itself, shows its own prompt, and signs after the screen lock. Other way opens the usual approval sheet. A notification link goes straight to the phone's prompt. Approve on the app's notification of a sudo request or a device change does the same (`/access?sudo-request=<id>` or `?change=<id>`): the phone's own prompt when it is a sudo device, otherwise authentik's page in a Chrome tab.
 - This phone also adds the phone as a sudo device: "Approve sudo with this phone", then one more step. When a node has authentik, Approve with authentik opens the authentik page of the add in a Chrome tab and comes back to the app. Otherwise another phone that approves sudo approves the add on Access requests.
 - On Access requests, a sudo request or a device change that the phone cannot sign shows Approve with authentik in place of Open: the authentik page opens in a Chrome tab, logged in for that step, and the tab goes back to the app when it ends. The add of this phone itself says so and has no Approve with this phone.
@@ -608,7 +608,9 @@ The Android app shows this web UI in a full-screen web view. The web UI finds th
 
 ## Notifications
 
-Open Notifications from Settings in the menu. Every user has the switch Notify this device. The text below it says which messages you get: an admin gets SSH and sudo requests, and there are no messages for other roles yet. If you turn it on, the browser asks for permission to show notifications. The hub then sends the push messages for your role to this device. If you turn it off, the hub forgets the device. If the browser cannot do push, the page says so. If the permission is blocked, the page tells you to allow notifications for the site in the browser settings. Read [SSH delegation](ssh-delegation.md#notifications).
+Open Notifications from Settings in the menu. Every user has the switch Notify this device. The text below it says which messages you get: an admin gets SSH and sudo requests, and there are no messages for other roles yet. If you turn it on, the browser asks for permission to show notifications. The hub then sends the push messages for your role to this device. If you turn it off, the hub forgets the device. If the browser cannot do push, the page says so. If the permission is blocked, the page tells you to allow notifications for the site in the browser settings.
+
+When the switch is on, an admin also sees Send a test notification. It sends a message to all of your devices, in the browser and in the phone app. If a device shows nothing within a minute, turn its notifications off and on again: that registers the device anew. Read [SSH delegation](ssh-delegation.md#notifications).
 
 The device remembers your choice, in the local storage of the browser. Only the switch changes it. Each time you open the app with the choice on, the app registers the device with the hub again, which also tells the hub your role, and makes a new subscription when the browser lost it. So a device that the hub dropped comes back by itself. The app never asks for the permission on its own. When the choice is on but the browser does not allow notifications, a banner at the top of the app says so and links to the Notifications page. When the browser replaces the subscription, the service worker registers the new one. If the background worker of the app does not start within 10 seconds, the switch shows an error: close the app completely and open it again.
 

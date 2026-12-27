@@ -37,6 +37,7 @@ beforeEach(() => {
     calls.push(`${init?.method ?? "GET"} ${String(url)}`);
     const answers: Record<string, unknown> = {
       "/api/sudo/devices": { devices: [], changes, missing, nodes: { h1: { authentik, devices: 0, node: "box" } } },
+      "/api/push/test": { sent: 1, failed: 0 },
       "/api/hosts": [{ id: "h1", name: "Box", status: "ok" }],
     };
     const body = answers[String(url)] ?? {};
@@ -49,11 +50,11 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function show(answers: Parameters<typeof fakeBridge>[0]) {
+function show(answers: Parameters<typeof fakeBridge>[0], canAdmin = true) {
   const bridge = fakeBridge(answers);
   const target = document.createElement("div");
   document.body.append(target);
-  const props = { client: createQueryClient(), shell: new AppShell(bridge.port) };
+  const props = { client: createQueryClient(), shell: new AppShell(bridge.port), canAdmin };
   const mounted = mount(ThisPhoneCardHarness, { target, props });
   open.push(() => unmount(mounted));
   flushSync();
@@ -103,4 +104,19 @@ test("without authentik on the nodes, the add goes to Access requests for a trus
   show({ phone: { ok: true, value: PENDING } });
   await vi.waitFor(() => expect(document.querySelector('[data-sudo-step="phone"]')).not.toBeNull());
   expect(button("Approve with authentik")).toBeUndefined();
+});
+
+test("an admin whose phone has notifications on can send a test notification", async () => {
+  show({ phone: { ok: true, value: SIGNER } });
+  await vi.waitFor(() => expect(button("Send a test notification")).toBeDefined());
+  button("Send a test notification")!.click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Sent to 1 device of yours."));
+  expect(calls).toContain("POST /api/push/test");
+});
+
+test("there is no test button with notifications off, or for a user who is not an admin", async () => {
+  show({ phone: { ok: true, value: { ...SIGNER, push: false } } });
+  show({ phone: { ok: true, value: SIGNER } }, false);
+  await vi.waitFor(() => expect(document.querySelectorAll('[data-slot="switch"]')).toHaveLength(2));
+  expect(button("Send a test notification")).toBeUndefined();
 });

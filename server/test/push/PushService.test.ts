@@ -102,6 +102,38 @@ describe("PushService", () => {
     expect(calls).toHaveLength(1);
   });
 
+  test("sendTest reaches the devices of that user only, counts the answers and forgets a dead device", async () => {
+    const { calls, transport } = fake((item) => (item.endpoint.endsWith("/2") ? 410 : 201));
+    const dir = tempDir();
+    const service = make(dir, transport);
+    await service.subscribe(alice, sub(1));
+    await service.subscribe(alice, sub(2));
+    await service.subscribe({ id: "bob", role: "admin" }, sub(3));
+    expect(await service.sendTest("alice")).toEqual({ sent: 1, failed: 1 });
+    expect(calls.map((call) => call.sub.endpoint)).toEqual([sub(1).endpoint, sub(2).endpoint]);
+    expect(stored(dir).subscriptions?.alice).toHaveLength(1);
+    expect(await service.sendTest("alice")).toEqual({ sent: 1, failed: 0 });
+    expect(await service.sendTest("carol")).toEqual({ sent: 0, failed: 0 });
+  });
+
+  test("each test notification has its own tag and names no request", async () => {
+    const { calls, transport } = fake();
+    const service = make(tempDir(), transport);
+    await service.subscribe(alice, sub(1));
+    await service.sendTest("alice");
+    await service.sendTest("alice");
+    const [first, second] = calls.map((call) => JSON.parse(call.payload) as PushMessage);
+    expect(first.title).toBe("Test notification");
+    expect(first.grantId).toBeUndefined();
+    expect(first.tag).not.toBe(second.tag);
+  });
+
+  test("sendTest counts a device that the hub cannot reach as failed", async () => {
+    const service = make(tempDir(), () => Promise.reject(new Error("no route")));
+    await service.subscribe(alice, sub(1));
+    expect(await service.sendTest("alice")).toEqual({ sent: 0, failed: 1 });
+  });
+
   test("send calls the transport for each entry", async () => {
     const { calls, transport } = fake();
     const service = make(tempDir(), transport);
