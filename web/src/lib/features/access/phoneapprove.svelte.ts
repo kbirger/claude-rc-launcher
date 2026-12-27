@@ -16,6 +16,8 @@ export class PhoneApprover {
   /** Whether the app has answered, so that a notification link can wait for it. */
   loaded = $state(false);
   joined = $state(false);
+  /** The app said that this phone is not in the vault: never set up, or it lost its key with the data of the app. */
+  needsSetup = $state(false);
   /** The phone is an enrolled sudo device: it approves sudo requests and device changes. */
   sudoSigner = $state(false);
   /** This phone's device id, once the app made its key. */
@@ -51,6 +53,7 @@ export class PhoneApprover {
     try {
       const phone = await this.shell.phone();
       this.joined = phone.joined;
+      this.needsSetup = !phone.joined;
       this.sudoSigner = phone.sudoSigner === true;
       this.kid = phone.kid;
     } catch {

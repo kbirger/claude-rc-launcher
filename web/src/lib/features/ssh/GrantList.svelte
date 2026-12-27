@@ -23,7 +23,8 @@
     onapprovephone,
     phonebusy = "",
   }: {
-    onapprove: (grant: Grant) => void;
+    /** Missing when the sheet has no way to unlock here: the row then has no Approve. */
+    onapprove?: ((grant: Grant) => void) | undefined;
     onapprovephone?: ((grant: Grant) => void) | undefined;
     /** The grant that the phone approves now. */
     phonebusy?: string;
@@ -130,8 +131,10 @@
                 <Button size="touch" disabled={phonebusy !== ""} onclick={() => onapprovephone(grant)}>
                   {phonebusy === grant.id ? "Approving..." : "Approve with this phone"}
                 </Button>
-                <Button variant="outline" size="touch" onclick={() => onapprove(grant)}>Other way</Button>
-              {:else}
+                {#if onapprove}
+                  <Button variant="outline" size="touch" onclick={() => onapprove(grant)}>Other way</Button>
+                {/if}
+              {:else if onapprove}
                 <Button size="touch" onclick={() => onapprove(grant)}>Approve</Button>
               {/if}
               <Button

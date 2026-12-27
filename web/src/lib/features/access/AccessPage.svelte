@@ -6,7 +6,7 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
   import { appShell } from "../../shared/appshell";
-  import { ApproveSheet, GrantList, grantsQuery, statusQuery, type Grant } from "../ssh";
+  import { ApproveSheet, GrantList, grantsQuery, statusQuery, unlockWays, type Grant } from "../ssh";
   import { SudoRequestList, sudoRequestsQuery, type SudoResult } from "../sudo";
   import { devicesQuery, PendingChanges, pendingChangeIds } from "../sudo/devices";
   import { pendingGrant, sudoLinkPending, type SudoLink } from "./link";
@@ -43,6 +43,8 @@
   let approving = $state.raw<Grant | null>(null);
   // Inside the app shell, a phone that has joined the vault approves with its own key.
   const phone = new PhoneApprover(appShell(), useQueryClient());
+  // The web view of the app has no passkeys. So on a phone that is not set up, the sheet works with a passphrase only.
+  const sheetWorks = $derived(!phone.needsSetup || (status.data !== undefined && unlockWays(status.data).passphrase));
 
   $effect(() => {
     void phone.load();
@@ -52,7 +54,8 @@
   let linkRead: string | undefined;
 
   // A tap on a notification opens the approval of its request once the list has it: on the phone's own prompt when it
-  // can approve, else in the sheet. A request that is no longer pending opens nothing: the list shows how it ended.
+  // can approve, else in the sheet. A request that is no longer pending opens nothing: the list shows how it ended. A
+  // phone that is not set up and has no other way opens nothing too: the page says what to do.
   // The link to act on now: once the list, the setup and the phone's state are known, and only once per link.
   const linkToRead = (): { id: string; list: Grant[] } | undefined => {
     const ready = grants.data && status.data?.setUp && phone.loaded;
@@ -65,7 +68,7 @@
     linkRead = link.id;
     const pending = pendingGrant(link.list, link.id);
     if (pending && phone.ready) untrack(() => void phone.approve(pending.id));
-    else approving = pending ?? approving;
+    else if (sheetWorks) approving = pending ?? approving;
     ongrantread?.();
   });
 
@@ -130,8 +133,20 @@
   <RowsSkeleton label="Loading requests..." />
 {:else if status.data?.setUp}
   <h3 class="font-heading mb-2 font-bold">SSH requests</h3>
+  {#if phone.needsSetup}
+    <Alert.Root class="mb-3" role="status" data-phone-setup>
+      <Alert.Title>This phone cannot approve SSH requests yet</Alert.Title>
+      <Alert.Description>
+        It is not set up, or it lost its key, for example after a new install of the app. Set it up again, or approve
+        the request in a browser.
+      </Alert.Description>
+      <div class="mt-2">
+        <Button size="touch" href={resolve("/settings/phone-app")}>Set up this phone</Button>
+      </div>
+    </Alert.Root>
+  {/if}
   <GrantList
-    onapprove={(grant) => (approving = grant)}
+    onapprove={sheetWorks ? (grant) => (approving = grant) : undefined}
     onapprovephone={phone.ready ? (grant) => void phone.approve(grant.id) : undefined}
     phonebusy={phone.busy}
   />
