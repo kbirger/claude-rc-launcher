@@ -11,6 +11,8 @@ import { LinuxSshControl } from "../../../src/platform/linux/LinuxSshControl";
 import { publicKeyBlob } from "../../../src/ssh/agentproto";
 import { createPrivateFile, writeNewFile } from "../../../src/ssh/node/files";
 import { GrantAgent } from "../../../src/ssh/node/GrantAgent";
+import { GrantTable } from "../../../src/ssh/node/GrantTable";
+import { PendingSigns } from "../../../src/ssh/node/PendingSigns";
 import { SshBroker } from "../../../src/ssh/node/SshBroker";
 import { noMaintenanceSsh } from "../../fakemachine";
 import { newNodeBus } from "../../nodebus";
@@ -73,8 +75,9 @@ describe("POST /grants never follows a link in the instance folder", () => {
     return sshGrantRouter(
       {
         dir,
-        events,
         broker: new SshBroker({ events }),
+        grants: new GrantTable(),
+        signs: new PendingSigns(events),
         chown,
         grantPlatform: new LinuxGrantPlatform({ dir, chown, resolveUser: () => OWNER }),
         createAgent: (options) => new GrantAgent(options),

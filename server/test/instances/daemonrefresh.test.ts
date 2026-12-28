@@ -69,4 +69,25 @@ describe("refreshDaemonUnits at the start of a node or a hub", () => {
     await refreshDaemonUnits(withRefresh(), (line) => void lines.push(line));
     expect(lines).toEqual([]);
   });
+
+  test("the units of the instances come after the daemon units, also when those fail", async () => {
+    const seen: string[] = [];
+    const instances = {
+      refreshDaemonUnits: () => {
+        seen.push("daemon");
+        return Promise.reject(new Error("units broke"));
+      },
+      refreshInstanceUnits: () => {
+        seen.push("instances");
+        return Promise.reject(new Error("instances broke"));
+      },
+    } as unknown as Instances;
+    const lines: string[] = [];
+    await refreshDaemonUnits(instances, (line) => void lines.push(line));
+    expect(seen).toEqual(["daemon", "instances"]);
+    expect(lines).toEqual([
+      "daemon units: cannot refresh: units broke",
+      "instance units: cannot refresh: instances broke",
+    ]);
+  });
 });

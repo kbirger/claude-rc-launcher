@@ -11,8 +11,8 @@ import {
 } from "../../../src/platform/windows/pipe";
 import { failureAnswer, identitiesAnswer, publicKeyBlob, publicKeyLine, signAnswer } from "../../../src/ssh/agentproto";
 import { FrameReader } from "../../../src/ssh/FrameReader";
+import type { AgentTransport, ConnectionHandler, RawConnection } from "../../../src/ssh/node/agenttransport";
 import { GrantAgent } from "../../../src/ssh/node/GrantAgent";
-import type { AgentTransport, ConnectionHandler, RawConnection } from "../../../src/ssh/node/GrantAgent";
 import { rejectsWith } from "../../support";
 
 const onWindows = process.platform === "win32";

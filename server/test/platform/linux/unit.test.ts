@@ -3,6 +3,7 @@ import { parseConfig } from "../../../src/config/parse";
 import { instanceId } from "../../../src/instances/naming";
 import { LINUX_CONFIG_DEFAULTS } from "../../../src/platform/linux/config";
 import {
+  isNodeAccount,
   parseManaged,
   execWords,
   parseUnitSettings,
@@ -10,6 +11,7 @@ import {
   renderUnit,
   runAsFor,
   sshRunDir,
+  unitAgentLine,
   unitName,
 } from "../../../src/platform/linux/unit";
 import { defined } from "../../support";
@@ -423,5 +425,49 @@ describe("sshRunDir", () => {
   });
   test("with neither, it throws", () => {
     expect(() => sshRunDir(user, { env: {}, uid: undefined })).toThrow("XDG_RUNTIME_DIR");
+  });
+});
+
+describe("the agent line of a unit", () => {
+  const settings = { createSession: true, spawnMode: "same-dir" as const, sshRequests: true, sudoRequests: false };
+  const line = `Environment="CLAUDE_RC_SSH_AGENT=/run/claude-rc-ssh/${instanceId(item)}/agent.sock"`;
+  const unitWith = (options: Parameters<typeof renderUnit>[3]) => renderUnit(cfg(), item, "n", options);
+
+  test("it comes after the control lines, with SSH requests on and the account of the node", () => {
+    const lines = unitWith({ settings, sameAccount: true }).split("\n");
+    const at = lines.indexOf(line);
+    expect(lines[at - 1]).toStartWith('Environment="CLAUDE_RC_CONTROL_ALLOW=');
+    expect(lines[at + 1]).toStartWith("ExecStart=");
+  });
+
+  test("it names the folder that the node gives", () => {
+    const unit = unitWith({ settings, sameAccount: true, sshDir: "/run/user/1000/claude-rc-ssh" });
+    expect(unitAgentLine(unit)).toBe(
+      `Environment="CLAUDE_RC_SSH_AGENT=/run/user/1000/claude-rc-ssh/${instanceId(item)}/agent.sock"`,
+    );
+  });
+
+  test("another account, sudo requests only and no settings give no line", () => {
+    const sudoOnly = { ...settings, sshRequests: false, sudoRequests: true };
+    expect(unitAgentLine(unitWith({ settings }))).toBeUndefined();
+    expect(unitAgentLine(unitWith({ settings, sameAccount: false }))).toBeUndefined();
+    expect(unitAgentLine(unitWith({ settings: sudoOnly, sameAccount: true }))).toBeUndefined();
+    expect(unitAgentLine(unitWith({ sameAccount: true }))).toBeUndefined();
+  });
+
+  test("a unit with the line gives the same settings", () => {
+    expect(parseUnitSettings(unitWith({ settings, sameAccount: true }))).toEqual(settings);
+  });
+});
+
+describe("isNodeAccount", () => {
+  test("user scope has one account", () => {
+    expect(isNodeAccount({ scope: "user" }, undefined, 1000)).toBe(true);
+  });
+
+  test("in system scope the ids decide, and an unknown account is never the one of the node", () => {
+    expect(isNodeAccount({ scope: "system" }, 0, 0)).toBe(true);
+    expect(isNodeAccount({ scope: "system" }, 999, 0)).toBe(false);
+    expect(isNodeAccount({ scope: "system" }, undefined, undefined)).toBe(false);
   });
 });

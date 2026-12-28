@@ -52,7 +52,12 @@ export async function removeQuietly(path: string): Promise<void> {
  * the unlink, for example) gives a 409 and the entry is not touched. The owner is set through the open file. When a
  * test gives `chown`, it gets the path instead.
  */
-export async function writeNewFile(path: string, text: string, owner?: Owner, chown?: Chown): Promise<void> {
+export async function writeNewFile(
+  path: string,
+  text: string | Uint8Array,
+  owner?: Owner,
+  chown?: Chown,
+): Promise<void> {
   let handle: FileHandle;
 
   try {

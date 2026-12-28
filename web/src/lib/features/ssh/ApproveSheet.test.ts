@@ -115,6 +115,25 @@ test("ApproveSheet shows the warning text exactly", async () => {
   expect(document.querySelector<HTMLInputElement>('input[type="number"]')!.value).toBe("45");
 });
 
+test("a grant of a connection says so and keeps its minutes, which the owner can change", async () => {
+  show(PRF, { ...GRANT, reason: undefined, trigger: "connect" });
+  await vi.waitFor(() => expect(document.body.textContent).toContain("10.0.0.5"));
+  const text = document.body.textContent!;
+  expect(text).toContain("Started by an SSH connection.");
+  expect(text).toContain("45 minutes");
+  expect(text).not.toContain("Reason");
+  type(document.querySelector<HTMLInputElement>('input[type="number"]')!, "20");
+  button("Approve").click();
+  await vi.waitFor(() => expect(approves()).toHaveLength(1));
+  expect((approves()[0]!.body as { minutes: number }).minutes).toBe(20);
+});
+
+test("a grant without a trigger does not name a connection", async () => {
+  show();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("10.0.0.5"));
+  expect(document.body.textContent).not.toContain("Started by an SSH connection.");
+});
+
 test("the sheet focuses its title and no field, so that no keyboard hides the Approve button", async () => {
   show();
   const title = document.querySelector('[data-slot="sheet-title"]');

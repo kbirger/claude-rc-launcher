@@ -11,6 +11,7 @@ import {
   publicKeyBlob,
   publicKeyLine,
   signAnswer,
+  successAnswer,
 } from "../../src/ssh/agentproto";
 import { AgentProtocolError } from "../../src/ssh/AgentProtocolError";
 import { FrameReader } from "../../src/ssh/FrameReader";
@@ -106,6 +107,34 @@ describe("sshagentproto", () => {
 
   test("parseRequest returns other for type 17", () => {
     expect(parseRequest(Uint8Array.from([17, 1, 2]))).toEqual({ type: "other", code: 17 });
+  });
+
+  test("parseRequest reads a session-bind", () => {
+    const hostKey = text("host key");
+    const sessionId = text("session id");
+    const signature = text("signature");
+    const head = concat(
+      Uint8Array.from([27]),
+      string(text("session-bind@openssh.com")),
+      string(hostKey),
+      string(sessionId),
+      string(signature),
+    );
+    const bound = { type: "session-bind" as const, hostKey, sessionId, signature };
+    expect(parseRequest(concat(head, Uint8Array.from([0])))).toEqual({ ...bound, forwarding: false });
+    expect(parseRequest(concat(head, Uint8Array.from([1])))).toEqual({ ...bound, forwarding: true });
+    // Any value except 0 is true (RFC 4251), so an odd value never hides a forwarded connection.
+    expect(parseRequest(concat(head, Uint8Array.from([2])))).toEqual({ ...bound, forwarding: true });
+    expect(() => parseRequest(head)).toThrow(AgentProtocolError);
+  });
+
+  test("parseRequest returns other for another extension", () => {
+    const payload = concat(Uint8Array.from([27]), string(text("query")));
+    expect(parseRequest(payload)).toEqual({ type: "other", code: 27 });
+  });
+
+  test("successAnswer is a whole frame", () => {
+    expect(successAnswer()).toEqual(Uint8Array.from([0, 0, 0, 1, 6]));
   });
 
   test("parseRequest throws on a cut sign request", () => {

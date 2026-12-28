@@ -4,8 +4,10 @@ import type { Instances } from "../../instances";
 import type { UserDirectory } from "../../shared/users";
 import type { SudoNodeOptions } from "../../sudo";
 import type { GrantPlatform } from "./GrantPlatform";
+import type { GrantTable } from "./GrantTable";
 import type { RunAs, SshdReads } from "./ManagedKeyInstaller";
 import type { GrantAgentFactory } from "./NodeGrantManager";
+import type { PendingSigns } from "./PendingSigns";
 import type { SkillResult, SkillUser } from "./skill";
 import type { SshBroker } from "./SshBroker";
 import type { SshdDropin } from "./SshdDropin";
@@ -16,8 +18,11 @@ import type { SshdDropin } from "./SshdDropin";
 export interface SshNodeOptions {
   /** The folder for the sockets and the files of the grants. The routes create it with mode 711. Each instance gets its own folder inside it with mode 700. */
   dir: string;
-  events: NodeEventSink;
   broker: SshBroker;
+  /** The open grants. The agents of the instances read the same table. */
+  grants: GrantTable;
+  /** The signatures that wait for the hub, of the agents of the grants and of the instances. */
+  signs: PendingSigns;
   /** The host keys of a server as `<type> <base64>` lines. */
   keyscan?: (address: string, port: number) => Promise<string[]>;
   probe?: (config: string, targetId: string) => Promise<{ code: number; stderr: string }>;

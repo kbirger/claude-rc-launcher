@@ -4,7 +4,7 @@ import { sshRequest, sshTargets } from "../../../../cli/src/sshcmd";
 import { newPipeName, pipeTransport } from "../../../src/platform/windows/pipe";
 import { WinSshControl } from "../../../src/platform/windows/WinSshControl";
 import type { WinSshControlOptions } from "../../../src/platform/windows/WinSshControl";
-import type { AgentTransport, ConnectionHandler, RawConnection } from "../../../src/ssh/node/GrantAgent";
+import type { AgentTransport, ConnectionHandler, RawConnection } from "../../../src/ssh/node/agenttransport";
 import { defined, rejectsWith } from "../../support";
 
 /** A transport with no pipe: the test pushes bytes into each connection and reads what comes back. */

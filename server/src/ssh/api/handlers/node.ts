@@ -82,6 +82,14 @@ function hostKeyOf(value: unknown): string {
   return value;
 }
 
+/** The optional trigger of a grant, as a field to spread. */
+function triggerOf(value: unknown): Pick<GrantRequest, "trigger"> {
+  if (value === undefined) return {};
+  if (value !== "connect") throw new HttpError(400, "trigger must be connect");
+
+  return { trigger: value };
+}
+
 function parseGrant(body: Record<string, unknown>): GrantRequest {
   const targetId = targetIdOf(body.targetId);
   const endsAt = endsAtOf(body.endsAt);
@@ -98,23 +106,39 @@ function parseGrant(body: Record<string, unknown>): GrantRequest {
     account: word(body.account, "account"),
     hostKey,
     endsAt,
+    ...triggerOf(body.trigger),
   };
 }
 
-/** The list of targets that the hub sends to the node. */
-function parseTargetList(value: unknown): TargetSummary[] {
-  if (!Array.isArray(value)) throw new HttpError(400, "targets must be a list");
+/** What a login without a request needs, as a field to spread. Nothing when the entry does not hold all three fields. */
+function connectOf({ port, publicKey, hostKey }: Record<string, unknown>): Pick<TargetSummary, "connect"> {
+  if ([port, publicKey, hostKey].includes(undefined)) return {};
 
-  return value.map((item: unknown): TargetSummary => {
-    if (!isObject(item) || typeof item.id !== "string" || !HOST_ID_RE.test(item.id))
-      throw new HttpError(400, "a target needs a valid id");
-    return { id: item.id, account: word(item.account, "account"), address: word(item.address, "address") };
-  });
+  return { connect: { port: portOf(port), publicBlob: publicBlobOf(publicKey), hostKey: hostKeyOf(hostKey) } };
+}
+
+function parseTarget(item: unknown, connectRequests: boolean): TargetSummary {
+  if (!isObject(item) || typeof item.id !== "string" || !HOST_ID_RE.test(item.id))
+    throw new HttpError(400, "a target needs a valid id");
+  const summary = { id: item.id, account: word(item.account, "account"), address: word(item.address, "address") };
+
+  return connectRequests ? { ...summary, ...connectOf(item) } : summary;
+}
+
+/**
+ * The list of targets that the hub sends to the node. `connectRequests` is true when the hub takes a request from an
+ * SSH connection. An old hub does not send it.
+ */
+function parseTargetList({ targets, connectRequests }: Record<string, unknown>): TargetSummary[] {
+  if (!Array.isArray(targets)) throw new HttpError(400, "targets must be a list");
+
+  return targets.map((item: unknown) => parseTarget(item, connectRequests === true));
 }
 
 /** The answer of the hub to a sign request: the error text, else the signature in base64. */
 function parseSignOutcome(body: Record<string, unknown>): SignOutcome {
-  if (typeof body.error === "string") return { error: body.error };
+  if (typeof body.error === "string")
+    return { error: body.error, ...(body.code === "grant-ended" ? { code: body.code } : {}) };
   return { signature: typeof body.signature === "string" ? Buffer.from(body.signature, "base64") : Buffer.alloc(0) };
 }
 
@@ -148,6 +172,7 @@ export const openGrant: Route = async (context) => {
   const request = parseGrant(await readObject(context));
   const result = await mapped(() => context.var.nodeGrants.open(request));
 
+  // A grant that a connection started has neither, so the answer is `{}`.
   return context.json({ socket: result.socket, config: result.config });
 };
 
@@ -161,7 +186,7 @@ export const rejectRequest: Route = async (context) => {
 
 export const setTargets: Route = async (context) => {
   const body = await readObject(context);
-  context.var.nodeSignBroker.setTargets(parseTargetList(body.targets));
+  context.var.nodeSignBroker.setTargets(parseTargetList(body));
 
   return context.body(null, 204);
 };

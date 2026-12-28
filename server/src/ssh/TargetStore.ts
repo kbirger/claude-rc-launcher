@@ -324,10 +324,19 @@ export class TargetStore {
     });
   }
 
-  /** `line` is one line in the `known_hosts` format. */
-  async setHostKey(id: string, line: string): Promise<void> {
+  /**
+   * Pins a host key. `line` is one line in the `known_hosts` format. The result is the line that it replaced, read in
+   * the same change of the store, or undefined when the target had none.
+   */
+  async setHostKey(id: string, line: string): Promise<string | undefined> {
     if (!singleLine(line)) throw new TargetError(400, "the host key must be one line");
-    await this.update(id, (target) => ({ ...target, hostKey: line }));
+    let before: string | undefined;
+
+    await this.update(id, (target) => {
+      before = target.hostKey;
+      return { ...target, hostKey: line };
+    });
+    return before;
   }
 
   async setState(id: string, state: TargetState): Promise<void> {

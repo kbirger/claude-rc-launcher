@@ -8,6 +8,7 @@ import type { Config } from "../../../src/config/parse";
 import { NodeStreamState } from "../../../src/hosts/NodeStreamState";
 import type { NodeEvent } from "../../../src/hosts/NodeStreamState";
 import type { Instance, Instances } from "../../../src/instances/types";
+import type { LinuxSshParts } from "../../../src/platform/linux/LinuxNodeSsh";
 import { accountIdentity, removeGrantFiles } from "../../../src/platform/linux/ssh";
 import { HttpError } from "../../../src/shared/HttpError";
 import type { SystemUser, UserDirectory } from "../../../src/shared/users";
@@ -100,9 +101,10 @@ function fakeInstances(initial: Instance[]) {
 function build(
   initial: Instance[],
   extra: Partial<Parameters<typeof fakeLinuxSsh>[0]> = {},
+  parts: Partial<LinuxSshParts> = {},
 ): { ssh: ReturnType<typeof fakeLinuxSsh>; state: ReturnType<typeof fakeInstances>["state"] } {
   const fake = fakeInstances(initial);
-  const ssh = fakeLinuxSsh({
+  const options = {
     cfg,
     instances: fake.instances,
     events: newNodeBus(),
@@ -110,13 +112,14 @@ function build(
     users,
     isRoot: () => true,
     deploySkill: noSkill,
-    chown: (path, uid, gid) => {
+    chown: (path: string, uid: number, gid: number) => {
       chowns.push([path, uid, gid]);
       return Promise.resolve();
     },
-    log: (line) => void logged.push(line),
+    log: (line: string) => void logged.push(line),
     ...extra,
-  });
+  };
+  const ssh = fakeLinuxSsh(options, parts);
 
   return { ssh, state: fake.state };
 }
@@ -813,5 +816,150 @@ describe("the sshd check at the start of a node", () => {
     const reads = defined(ssh.sshManaged.sshdReads);
     expect(await reads("alice", "authorized_keys.claude-rc")).toBe("missing");
     expect(fake.calls).toContain("sshdEffective alice");
+  });
+});
+
+describe("the agents of the instances and the ssh config", () => {
+  const agentOf = (id: string) => join(dir, id, "agent.sock");
+  const target = { id: "router", account: "admin", address: "192.168.1.1" };
+  /** The node runs as root, and so does the instance `root`. */
+  const asRoot: Partial<LinuxSshParts> = { ownUid: () => 0 };
+
+  test("only an instance with SSH requests that runs as the account of the node gets an agent", async () => {
+    const sudoOnly = "aaaaaaaaaaaa";
+    const { ssh } = build(
+      [instance(ID1, true, "root"), instance(ID2, true, "alice"), instance(sudoOnly, false, "root", true)],
+      {},
+      asRoot,
+    );
+    await ssh.start();
+    expect(statSync(agentOf(ID1)).mode & 0o777).toBe(0o600);
+    expect(chowns.filter(([path, uid]) => path.includes(".stage") && uid === 0)).toHaveLength(3);
+    expect(existsSync(agentOf(ID2))).toBe(false);
+    expect(existsSync(socketOf(ID2))).toBe(true);
+    expect(existsSync(agentOf(sudoOnly))).toBe(false);
+    await ssh.stop();
+    expect(existsSync(agentOf(ID1))).toBe(false);
+  });
+
+  test("in user scope each instance runs as the account of the node", async () => {
+    const { ssh } = build([instance(ID1, true)], { cfg: { ...cfg, scope: "user" } });
+    await ssh.start();
+    expect(existsSync(agentOf(ID1))).toBe(true);
+    await ssh.stop();
+  });
+
+  test("the agent follows the switch of the instance, and it is gone before the hub hears of the end", async () => {
+    const events = newNodeBus();
+    const seen: [string, boolean][] = [];
+    onNodeEvent(events, (event) => seen.push([event.type, existsSync(agentOf(ID1))]));
+    const { ssh } = build([instance(ID1, false, "root")], { events }, asRoot);
+    await ssh.start();
+    expect(existsSync(agentOf(ID1))).toBe(false);
+    await ssh.instances.update?.(ID1, { sshRequests: true });
+    expect(existsSync(agentOf(ID1))).toBe(true);
+    await ssh.instances.update?.(ID1, { sudoRequests: true });
+    expect(existsSync(agentOf(ID1))).toBe(true);
+    await ssh.instances.update?.(ID1, { sshRequests: false });
+    expect(existsSync(agentOf(ID1))).toBe(false);
+    expect(seen).toEqual([["ssh.instance-off", false]]);
+    await ssh.stop();
+  });
+
+  test("an agent that cannot start is one line, and the control socket still opens", async () => {
+    const { ssh } = build(
+      [instance(ID1, true, "root")],
+      {},
+      {
+        ...asRoot,
+        createInstanceAgent: () => ({
+          start: () => Promise.reject(new Error("no socket")),
+          stop: () => Promise.resolve(),
+        }),
+      },
+    );
+    await ssh.start();
+    expect(existsSync(socketOf(ID1))).toBe(true);
+    expect(logged).toEqual([`ssh agent of ${ID1}: cannot start: no socket`]);
+    await ssh.stop();
+  });
+
+  test("an agent that could not start gets another try at the next sync, and only then", async () => {
+    let starts = 0;
+    const { ssh } = build(
+      [instance(ID1, true, "root")],
+      {},
+      {
+        ...asRoot,
+        createInstanceAgent: () => ({
+          start: () => (++starts === 1 ? Promise.reject(new Error("no socket")) : Promise.resolve("agent.sock")),
+          stop: () => Promise.resolve(),
+        }),
+      },
+    );
+    await ssh.start();
+    expect(starts).toBe(1);
+    await ssh.instances.update?.(ID1, { sshRequests: true });
+    expect(starts).toBe(2);
+    await ssh.instances.update?.(ID1, { sshRequests: true });
+    expect(starts).toBe(2);
+    await ssh.stop();
+  });
+
+  /** Config files that only record. `gate` holds each write. */
+  function recorder(gate: Promise<void> = Promise.resolve()) {
+    const made: string[] = [];
+    const clientConfig: LinuxSshParts["clientConfig"] = {
+      apply: (targets) => {
+        made.push(`apply ${targets.map(({ id }) => id).join(",")}`);
+        return gate;
+      },
+      remove: () => {
+        made.push("remove");
+        return gate;
+      },
+    };
+    return { made, parts: { clientConfig } };
+  }
+
+  test("the config follows each list of targets, and nothing is written before the first one", async () => {
+    const { made, parts } = recorder();
+    const { ssh } = build([], {}, parts);
+    await ssh.start();
+    expect(made).toEqual([]);
+    ssh.ssh.broker.setTargets([target]);
+    ssh.ssh.broker.setTargets([]);
+    expect(made).toEqual(["apply router", "apply "]);
+    await ssh.stop();
+  });
+
+  test("with install_ssh_config = false the start removes the files, and a list writes nothing", async () => {
+    const { made, parts } = recorder();
+    const { ssh } = build([], { cfg: { ...cfg, installSshConfig: false } }, parts);
+    expect(made).toEqual([]);
+    await ssh.start();
+    ssh.ssh.broker.setTargets([target]);
+    expect(made).toEqual(["remove"]);
+    await ssh.stop();
+  });
+
+  test("the stop waits for a write that runs, but not for one that hangs", async () => {
+    const gate = Promise.withResolvers<undefined>();
+    const slow = build([], {}, recorder(gate.promise.then(() => {})).parts).ssh;
+    await slow.start();
+    slow.ssh.broker.setTargets([target]);
+    let stopped = false;
+    const stopping = slow.stop().then(() => (stopped = true));
+    await Bun.sleep(20);
+    expect(stopped).toBe(false);
+    gate.resolve(undefined);
+    await stopping;
+
+    const hung = build([], {}, recorder(new Promise(() => {})).parts).ssh;
+    await hung.start();
+    hung.ssh.broker.setTargets([target]);
+    const began = performance.now();
+    await hung.stop();
+    expect(performance.now() - began).toBeLessThan(3000);
   });
 });

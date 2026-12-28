@@ -1,4 +1,4 @@
-import type { AgentTransport } from "./GrantAgent";
+import type { AgentTransport } from "./agenttransport";
 
 // What the grants of a node do differently on Linux and on Windows: the folders and who may use them, the private
 // files, the agent transport and the check of the `ssh` client. `NodeGrantManager` (NodeGrantManager.ts) holds the rules

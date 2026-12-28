@@ -5,4 +5,5 @@ export { default as SshPage } from "./SshPage.svelte";
 // The Access requests view shows the requests and approves them.
 export { default as GrantList } from "./GrantList.svelte";
 export { default as ApproveSheet } from "./ApproveSheet.svelte";
+export { unlockWays } from "./unlock";
 export type { Grant } from "./api";

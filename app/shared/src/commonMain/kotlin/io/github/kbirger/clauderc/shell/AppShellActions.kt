@@ -86,7 +86,8 @@ fun grantTitle(grant: SshGrant): String =
 /** The approval prompt over what the app read from the hub itself (spec 2026-12-16, decision 5). */
 internal fun approvePrompt(grant: SshGrant): KeyPrompt {
     val time = if (grant.maintenance) null else "${grant.minutes} minutes"
-    return KeyPrompt(grantTitle(grant), listOfNotNull(time, grant.reason?.let(::visible)).joinToString(" · "))
+    val origin = if (grant.connect) "Started by an SSH connection." else null
+    return KeyPrompt(grantTitle(grant), listOfNotNull(time, origin, grant.reason?.let(::visible)).joinToString(" · "))
 }
 
 /** The shell's answers, with the phase 4 parts: the keys, the join, push and the hub's API. */

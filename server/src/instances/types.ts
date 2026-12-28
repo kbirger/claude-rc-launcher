@@ -78,6 +78,12 @@ export interface Instances {
    * starts and restarts no unit. It never throws: each failure is one line to `log`. Linux only.
    */
   refreshDaemonUnits?(log: (line: string) => void): Promise<void>;
+  /**
+   * Renders the unit of each instance with SSH requests on again, when the line of its SSH agent is missing or differs.
+   * It restarts nothing: an instance gets the variable at its next restart. It never throws: each failure is one line
+   * to `log`. Linux only.
+   */
+  refreshInstanceUnits?(log: (line: string) => void): Promise<void>;
   /** Trusts an absolute folder for the user of the instance. A no-op for a trusted folder. */
   trustInstanceFolder?(id: string, absPath: string): Promise<void>;
   /** Adds an absolute folder to the trust list of `user`. A no-op for a trusted folder. The cloner calls it. */

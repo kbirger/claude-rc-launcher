@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { NodeEvent } from "../../../src/hosts/NodeStreamState";
@@ -8,9 +8,11 @@ import { NO_WAITING_REQUEST } from "../../../src/ssh/constants";
 import { MAX_SOCKET_PATH } from "../../../src/ssh/node/files";
 import type { GrantAgentOptions } from "../../../src/ssh/node/GrantAgent";
 import type { ClientStatus, GrantPlatform, GrantSetup, Owner } from "../../../src/ssh/node/GrantPlatform";
+import { GrantTable } from "../../../src/ssh/node/GrantTable";
 import { NodeGrantError, NodeGrantManager } from "../../../src/ssh/node/NodeGrantManager";
 import type { GrantBroker, GrantRequest } from "../../../src/ssh/node/NodeGrantManager";
-import { PendingSigns } from "../../../src/ssh/node/PendingSigns";
+import { GrantEndedError, PendingSigns } from "../../../src/ssh/node/PendingSigns";
+import { SshBroker } from "../../../src/ssh/node/SshBroker";
 import type { AccessResult } from "../../../src/ssh/node/SshBroker";
 import type { SshRunner } from "../../../src/ssh/sshrunner";
 import { newNodeBus, onNodeEvent } from "../../nodebus";
@@ -101,11 +103,20 @@ class FakeBroker implements GrantBroker {
     this.activated.push({ requestId, result });
     return true;
   }
+
+  activateConnect(): boolean {
+    return false;
+  }
+
+  failConnects(): void {
+    this.waiting.clear();
+  }
 }
 
 let dir: string;
 let platform: FakePlatform;
 let broker: FakeBroker;
+let table: GrantTable;
 let events: NodeBus;
 let seen: NodeEvent[];
 let agents: FakeAgent[];
@@ -113,11 +124,12 @@ let failStart: boolean;
 let probed: { config: string; targetId: string }[];
 let ran: Parameters<SshRunner>[];
 
-function manager(signTimeoutMs = 1000): NodeGrantManager {
+function manager(signTimeoutMs = 1000, grantBroker: GrantBroker = broker): NodeGrantManager {
   return new NodeGrantManager({
     dir,
-    broker,
+    broker: grantBroker,
     signs: new PendingSigns(events, signTimeoutMs),
+    table,
     platform,
     probe: (config, targetId) => {
       probed.push({ config, targetId });
@@ -167,6 +179,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "nodegrants-"));
   platform = new FakePlatform();
   broker = new FakeBroker();
+  table = new GrantTable();
   events = newNodeBus();
   seen = [];
   onNodeEvent(events, (event) => seen.push(event));
@@ -266,12 +279,114 @@ describe("NodeGrantManager.open", () => {
     broker.waiting.add("r1");
     const result = await manager().open(request({ requestId: "r1" }));
 
-    expect(broker.activated).toEqual([{ requestId: "r1", result }]);
+    expect(broker.activated).toEqual([{ requestId: "r1", result: result as AccessResult }]);
   });
 
   test("the result names the ssh program of a platform that has one", async () => {
     platform.setup = { ok: true, sshPath: "C:\\ssh.exe" };
     expect((await manager().open(request())).ssh).toBe("C:\\ssh.exe");
+  });
+});
+
+describe("NodeGrantManager and the grants of the instances", () => {
+  const PAIR = { instanceId: "inst1", targetId: "web1" };
+  /** The table as an agent reads it. */
+  const found = () => table.find("inst1", "web1");
+  let real: SshBroker;
+
+  /** The id of the newest request that the broker sent. */
+  function requestId(): string {
+    const event = seen.findLast((item) => item.type === "ssh.request") as { requestId: string } | undefined;
+    if (!event) throw new Error("no request event");
+    return event.requestId;
+  }
+
+  beforeEach(() => {
+    real = new SshBroker({ events });
+  });
+
+  test("a grant of the node CLI is in the table when the logins that wait with it go on", async () => {
+    const grants = manager(1000, real);
+    const explicit = real.request(PAIR);
+    const login = real.connect(PAIR).then(found);
+    await grants.open(request({ requestId: requestId() }));
+
+    expect(await login).toBe("g1");
+    await explicit;
+    await grants.close("g1");
+    expect(found()).toBeUndefined();
+  });
+
+  test("a grant of a connection makes no folder, no agent and no files, and the login finds it", async () => {
+    const grants = manager(1000, real);
+    const login = real.connect(PAIR).then(found);
+
+    expect(await grants.open(request({ requestId: requestId(), trigger: "connect" }))).toEqual({});
+    expect(await status(grants.run("g1", "uninstall"))).toEqual({
+      status: 409,
+      message: "the grant is not a maintenance grant",
+    });
+    expect(await login).toBe("g1");
+    expect([platform.prepared, agents, await readdir(dir)]).toEqual([[], [], []]);
+    expect(await status(grants.probe("g1"))).toEqual({ status: 409, message: "the grant has no config file" });
+    expect((await status(grants.open(request({ trigger: "connect" })))).message).toBe("a grant with that id exists");
+
+    await grants.close("g1");
+    expect(found()).toBeUndefined();
+    expect((await status(grants.probe("g1"))).status).toBe(404);
+  });
+
+  test("a grant for a connection that no longer waits is a 409 and leaves no entry", async () => {
+    const grants = manager(1000, real);
+    for (const ended of [{ requestId: "gone" }, {}])
+      expect(await status(grants.open(request({ ...ended, trigger: "connect" })))).toEqual({
+        status: 409,
+        message: NO_WAITING_REQUEST,
+      });
+
+    expect(found()).toBeUndefined();
+    expect((await status(grants.probe("g1"))).status).toBe(404);
+  });
+
+  test("a grant that fails to open, or that ends while its agent starts, leaves no entry", async () => {
+    platform.failWriteOf = ".config";
+    await refusal(manager().open(request()));
+    expect(found()).toBeUndefined();
+
+    platform.failWriteOf = undefined;
+    const grants = manager();
+    const opening = grants.open(request()).catch(() => undefined);
+    while (agents.length < 2) await Bun.sleep(0);
+    await grants.reset();
+    await opening;
+    expect(found()).toBeUndefined();
+  });
+
+  test("a reset fails the logins that wait, keeps the requests of the node CLI and empties the table", async () => {
+    const grants = manager(1000, real);
+    await grants.open(request());
+    const explicit = real.request({ ...PAIR, targetId: "web2" });
+    const explicitId = requestId();
+    const login = refusal(real.connect(PAIR));
+    await grants.reset();
+
+    expect((await login).message).toBe("the node was reset");
+    expect(found()).toBeUndefined();
+    expect(real.isWaiting(explicitId)).toBe(true);
+    await grants.open(request({ grantId: "g2", targetId: "web2", requestId: explicitId }));
+    await explicit;
+  });
+
+  test("a refusal of the hub with a code, and the end of the grant, say that the grant ended", async () => {
+    const grants = manager();
+    await grants.open(request());
+    const sign = () => refusal(agents[0]?.options.forwardSign(new Uint8Array(1), new Uint8Array(1), 0));
+    const refused = sign();
+    grants.settleSign(signIdOf(), { error: "grant is ended", code: "grant-ended" });
+    expect(await refused).toBeInstanceOf(GrantEndedError);
+    const closed = sign();
+    await grants.close("g1");
+    expect(await closed).toBeInstanceOf(GrantEndedError);
   });
 });
 
@@ -323,6 +438,35 @@ describe("NodeGrantManager signs", () => {
     expect((await firstFails).message).toBe("the grant ended");
     grants.settleSign(signIdOf(1), { signature: new Uint8Array(64) });
     expect(await second).toEqual(new Uint8Array(64));
+  });
+
+  test("the config file of a session says that the access ended, and only the last 50 of them stay", async () => {
+    const grants = manager();
+    const folder = join(dir, "inst1");
+
+    for (let count = 0; count < 52; count++) {
+      const [grantId, requestId] = [`g${count}`, `r${count}`];
+      broker.waiting.add(requestId);
+      await grants.open(request({ grantId, requestId }));
+      await grants.close(grantId);
+    }
+
+    const files = await readdir(folder);
+    expect(files).toHaveLength(50);
+    expect(files).not.toContain("g1.config");
+    expect(files).toContain("g2.config");
+    expect(await readFile(join(folder, "g51.config"), "utf8")).toContain("The SSH access to web1 has ended");
+  });
+
+  test("a grant that no session asked for, and any grant on Windows, leaves no file", async () => {
+    const grants = manager();
+    await grants.open(request());
+    await grants.close("g1");
+    platform.windows = true;
+    broker.waiting.add("r2");
+    await grants.open(request({ grantId: "g2", requestId: "r2" }));
+    await grants.close("g2");
+    expect(await readdir(join(dir, "inst1"))).toEqual([]);
   });
 
   test("reset fails every sign request with the reset reason and ends every grant", async () => {

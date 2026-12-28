@@ -52,6 +52,17 @@ export function grantConfig(input: {
   );
 }
 
+/**
+ * The config file that takes the place of the one of an ended grant. `ssh` runs the command instead of a connection, so
+ * the session reads the reason and not that the file is missing. Not for Windows: it needs a POSIX shell.
+ */
+export function endedConfig(targetId: string): string {
+  const text = `The SSH access to ${targetId} has ended, for example because its time ran out or the owner revoked it. Ask the owner before you request it again.`;
+  // `sh -c`, and no plain `echo`: ssh kills the command as soon as its output closes. With `exec echo >&2`, that is
+  // before the echo runs.
+  return `Host *\nProxyCommand sh -c 'echo "${text}" >&2'\n`;
+}
+
 /** A known_hosts line. A port other than 22 uses the `[host]:port` form. */
 export function knownHostsLine(address: string, port: number, hostKey: string): string {
   return `${port === 22 ? address : `[${address}]:${port}`} ${hostKey}\n`;

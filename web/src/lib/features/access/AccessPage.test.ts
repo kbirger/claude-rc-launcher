@@ -271,13 +271,38 @@ describe("inside the app shell", () => {
     expect(document.querySelector("[data-change]")!.textContent).toContain("Approve with authentik");
   });
 
-  test("a phone that has not joined keeps the plain Approve", async () => {
+  const setupNotice = () => document.querySelector("[data-phone-setup]");
+
+  test("a phone that has not joined says so, and keeps the plain Approve when the hub has a passphrase", async () => {
     remove = fakeBridge({
       phone: { ok: true, value: { joined: false, push: false, keyStore: "none", sudoSigner: false } },
     }).install();
     show();
+    await vi.waitFor(() => expect(setupNotice()).not.toBeNull());
+    expect(setupNotice()!.querySelector("a")?.getAttribute("href")).toBe("/settings/phone-app");
     await vi.waitFor(() => expect(button("Approve")).toBeDefined());
     expect(button("Approve with this phone")).toBeUndefined();
+  });
+
+  test("with passkeys only, a phone that has not joined gets no Approve, and a notification opens no sheet", async () => {
+    status = { code: 200, body: { setUp: true, method: "prf", nodes: [] } };
+    remove = fakeBridge({
+      phone: { ok: true, value: { joined: false, push: false, keyStore: "none", sudoSigner: false } },
+    }).install();
+    const ongrantread = vi.fn();
+    show(true, { grantId: "g1", ongrantread });
+    await vi.waitFor(() => expect(ongrantread).toHaveBeenCalled());
+    await vi.waitFor(() => expect(button("Deny")).toBeDefined());
+    expect(setupNotice()).not.toBeNull();
+    expect(button("Approve")).toBeUndefined();
+    expect(text()).not.toContain("claimed by the session");
+  });
+
+  test("an app that does not answer is no reason to say that the phone is not set up", async () => {
+    remove = fakeBridge({ phone: { ok: false, error: "busy" } }).install();
+    show();
+    await vi.waitFor(() => expect(button("Approve")).toBeDefined());
+    expect(setupNotice()).toBeNull();
   });
 
   test("Approve on a sudo notification goes straight to the phone's own prompt", async () => {

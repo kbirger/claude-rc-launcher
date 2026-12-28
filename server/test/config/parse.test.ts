@@ -104,6 +104,15 @@ describe("parseConfig", () => {
     );
   });
 
+  test("instance.install_ssh_config is on by default, can be turned off, and must be a boolean", () => {
+    expect(parseConfig(base(), io, linux).installSshConfig).toBe(true);
+    expect(parseConfig({ ...base(), instance: { install_ssh_config: false } }, io, linux).installSshConfig).toBe(false);
+    expect(parseConfig({ ...base(), instance: { install_ssh_config: true } }, io, linux).installSshConfig).toBe(true);
+    expect(problems({ ...base(), instance: { install_ssh_config: "no" } })).toContain(
+      "instance.install_ssh_config must be true or false",
+    );
+  });
+
   test("instance.allowed_run_as is left unset when missing, takes a list or * alone, and checks the names", () => {
     const allowed = (instance: Record<string, unknown>) => parseConfig({ ...base(), instance }, io, linux).allowedRunAs;
     // Missing: the entry point picks the default, which depends on whether the node runs as root.

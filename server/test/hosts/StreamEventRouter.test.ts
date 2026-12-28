@@ -144,6 +144,42 @@ describe("StreamEventRouter", () => {
     expect(seen).toEqual([{ host: "node-a", value: sign }]);
   });
 
+  test("an ssh.request keeps the trigger of a connection, and another trigger drops the event", () => {
+    const { bus, all, router } = routed();
+    const seen: unknown[] = [];
+    bus.subscribe("node.ssh.request", (value) => seen.push(value));
+    const request = { requestId: "r1", instanceId: "i1", targetId: "t1" };
+
+    for (const trigger of ["session", "", 1, null])
+      router.handle({ event: "ssh.request", data: JSON.stringify({ ...request, trigger }) });
+    expect(all).toEqual([]);
+    router.handle({ event: "ssh.request", data: JSON.stringify({ ...request, trigger: "connect" }) });
+
+    expect(seen).toEqual([{ host: "node-a", value: { ...request, trigger: "connect" } }]);
+  });
+
+  test("an ssh.sign keeps the three texts of the binding only, and a bad binding drops the event", () => {
+    const { bus, all, router } = routed();
+    const seen: unknown[] = [];
+    bus.subscribe("node.ssh.sign", (value) => seen.push(value));
+    const sign = { signId: "s1", grantId: "g1", keyBlob: "a2V5", data: "ZGF0YQ==", flags: 0 };
+    const binding = { hostKey: "aG9zdA==", sessionId: "aWQ=", signature: "c2ln" };
+    const bad = [
+      null,
+      "text",
+      [],
+      { ...binding, hostKey: undefined },
+      { ...binding, sessionId: 5 },
+      { ...binding, signature: "x".repeat(100_001) },
+    ];
+
+    for (const value of bad) router.handle({ event: "ssh.sign", data: JSON.stringify({ ...sign, binding: value }) });
+    expect(all).toEqual([]);
+    router.handle({ event: "ssh.sign", data: JSON.stringify({ ...sign, binding: { ...binding, extra: 1 } }) });
+
+    expect(seen).toEqual([{ host: "node-a", value: { ...sign, binding } }]);
+  });
+
   test("an ssh or sudo event with an unknown name is dropped without an error", () => {
     const { all, router } = routed();
 

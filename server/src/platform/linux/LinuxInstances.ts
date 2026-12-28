@@ -39,12 +39,14 @@ import { instanceMemory, procMemoryReads } from "./memory";
 import type { MemoryReads } from "./memory";
 import {
   defaultRunAs,
+  isNodeAccount,
   parseManaged,
   parseUnitSettings,
   parseUnitUser,
   renderUnit,
   runAsFor,
   SSH_RUN_DIR,
+  unitAgentLine,
   unitName,
 } from "./unit";
 import type { RunAs } from "./unit";
@@ -79,12 +81,15 @@ export interface LinuxInstancesDeps {
   runAs?: RunAsCheck;
   /** The top folder of the control sockets that the units name. Default: `/run/claude-rc-ssh`. */
   sshDir?: string;
+  /** The uid of the node process. Default: that of this process. */
+  ownUid?: () => number | undefined;
 }
 
 /** The root check, and whether an instance can run as another user. A user-scope unit has no User= line, so it never can. */
 function userSwitchDeps(cfg: Config, deps: LinuxInstancesDeps) {
   return {
     isRoot: deps.isRoot,
+    ownUid: deps.ownUid ?? (() => process.getuid?.()),
     canSwitchUser: cfg.scope === "system" && (deps.canSwitchUser ?? deps.isRoot()),
   };
 }
@@ -202,6 +207,7 @@ export class LinuxInstances implements Instances {
   private memoryReads: MemoryReads;
   private runAs: RunAsCheck;
   private sshDir: string;
+  private ownUid: () => number | undefined;
 
   constructor(
     private cfg: Config,
@@ -221,6 +227,7 @@ export class LinuxInstances implements Instances {
     this.canSwitchUser = resolved.canSwitchUser;
     this.runAs = resolved.runAs;
     this.sshDir = resolved.sshDir;
+    this.ownUid = resolved.ownUid;
   }
 
   /**
@@ -332,7 +339,7 @@ export class LinuxInstances implements Instances {
     // A system-scope node that is not root cannot write these units. A user-scope node writes its own unit folder, where
     // only the daemon unit of its account can be (its instance units have no User= line).
     if (this.cfg.scope === "system" && !this.isRoot()) return;
-    const files = await this.readUnitFolder(log);
+    const files = await this.readUnitFolder("daemon units", log);
     const daemonFiles = files.filter((file) => DAEMON_UNIT_FILE_RE.test(file)).sort();
     if (daemonFiles.length === 0) return;
     const users = await this.usersWithDaemonUnit(files);
@@ -342,16 +349,82 @@ export class LinuxInstances implements Instances {
       if (await this.refreshDaemonUnitFile(file, users, log)) changed = true;
     }
 
-    if (changed) await this.reloadAfterRefresh(log);
+    if (changed) await this.reloadAfterRefresh("daemon units", log);
   }
 
-  /** The names in the unit folder. Empty when it cannot be read: a missing folder is silent, any other failure is a line. */
-  private async readUnitFolder(log: (line: string) => void): Promise<string[]> {
+  /**
+   * Renders the unit of each instance with SSH requests on again, as a settings change does, when the line of its SSH
+   * agent is missing or differs. Then it runs one daemon-reload. It never starts, stops or restarts an instance: the
+   * new text counts at the next restart. A busy instance waits for the next start of the node. It never throws: each
+   * failure is one line to `log`.
+   */
+  async refreshInstanceUnits(log: (line: string) => void): Promise<void> {
+    if (this.cfg.scope === "system" && !this.isRoot()) return;
+    let changed = false;
+
+    for (const unit of await this.managedUnits(await this.readUnitFolder("instance units", log))) {
+      try {
+        if (await this.refreshInstanceUnit(unit)) changed = true;
+      } catch (error) {
+        log(`instance unit ${unitName(unit.id)}: not refreshed: ${messageOf(error)}`);
+      }
+    }
+
+    if (changed) await this.reloadAfterRefresh("instance units", log);
+  }
+
+  /** Takes the lock only for a unit that needs a change, and looks again under it. True when it wrote the file. */
+  private async refreshInstanceUnit({ id, content }: { id: string; content: string }): Promise<boolean> {
+    if ((await this.withAgentLine(content)) === undefined) return false;
+    const release = this.guard.beginChange(id);
+
+    try {
+      const next = await this.withAgentLine((await this.readManagedUnit(id)).content);
+      if (next === undefined) return false;
+      await this.replaceFile(this.file(id), next);
+      return true;
+    } finally {
+      release();
+    }
+  }
+
+  /** The unit rendered again, or undefined when SSH requests are off or the line of the agent is right. */
+  private async withAgentLine(old: string): Promise<string | undefined> {
+    const settings = parseUnitSettings(old);
+    if (!settings.sshRequests) return undefined;
+    const content = await this.renderAgain(old, settings);
+    return unitAgentLine(content) === unitAgentLine(old) ? undefined : content;
+  }
+
+  /** The text that a managed unit gets today with these settings. It keeps the folder, the name and the user. */
+  private async renderAgain(old: string, settings: InstanceSettings): Promise<string> {
+    const target = await this.target(parseUnitUser(old) ?? undefined);
+    return this.renderFor(target, { path: parseManaged(old)?.path ?? "", name: nameFromUnit(old), settings });
+  }
+
+  private async renderFor(
+    target: Target,
+    { path, name, settings }: { path: string; name: string; settings: InstanceSettings | undefined },
+  ): Promise<string> {
+    const { uid } = await this.trustIds(target);
+    return renderUnitOrRefuse(this.cfg, path, name, {
+      runAs: target.runAs,
+      settings,
+      sshDir: this.sshDir,
+      sameAccount: isNodeAccount(this.cfg, uid, this.ownUid()),
+    });
+  }
+
+  /**
+   * The names in the unit folder. Empty when it cannot be read: a missing folder is silent, any other failure is a line.
+   * `what` names the units in that line.
+   */
+  private async readUnitFolder(what: string, log: (line: string) => void): Promise<string[]> {
     try {
       return await readdir(this.cfg.unitDir);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-        log(`daemon units: cannot read ${this.cfg.unitDir}: ${messageOf(error)}`);
+        log(`${what}: cannot read ${this.cfg.unitDir}: ${messageOf(error)}`);
       return [];
     }
   }
@@ -384,13 +457,13 @@ export class LinuxInstances implements Instances {
     }
   }
 
-  private async reloadAfterRefresh(log: (line: string) => void): Promise<void> {
+  private async reloadAfterRefresh(what: string, log: (line: string) => void): Promise<void> {
     try {
       const reloaded = await this.sysctl(["daemon-reload"], { timeoutMs: DAEMON_COMMAND_TIMEOUT_MS });
       if (reloaded.code !== 0)
-        log(`daemon units: daemon-reload failed: ${reloaded.stderr.trim() || `exit ${reloaded.code}`}`);
+        log(`${what}: daemon-reload failed: ${reloaded.stderr.trim() || `exit ${reloaded.code}`}`);
     } catch (error) {
-      log(`daemon units: daemon-reload failed: ${messageOf(error)}`);
+      log(`${what}: daemon-reload failed: ${messageOf(error)}`);
     }
   }
 
@@ -794,7 +867,7 @@ export class LinuxInstances implements Instances {
   /** Writes the unit file of a new instance and starts the unit. The caller holds the in-flight mark of the id. */
   private async createUnit(plan: StartPlan, addTrust: boolean | undefined): Promise<Instance> {
     const { id, real, name, target, unitUser, settings } = plan;
-    const content = renderUnitOrRefuse(this.cfg, real, name, { runAs: target.runAs, settings, sshDir: this.sshDir });
+    const content = await this.renderFor(target, { path: real, name, settings });
 
     // One folder, one instance: the duplicate check comes before trust, so a 409 never changes trust.
     if (await this.fileExists(this.file(id))) throw await this.conflict(plan);
@@ -974,12 +1047,7 @@ export class LinuxInstances implements Instances {
     // Nothing changes, so there is nothing to apply later: the answer is applied true.
     if (sameSettings(previous, next)) return { instance: await this.describeManaged(id, old), previous, applied: true };
     await this.checkWorktree(patch, managed.path);
-    const target = await this.target(parseUnitUser(old) ?? undefined);
-    const content = renderUnitOrRefuse(this.cfg, managed.path, nameFromUnit(old), {
-      runAs: target.runAs,
-      settings: next,
-      sshDir: this.sshDir,
-    });
+    const content = await this.renderAgain(old, next);
     const paused = await this.isPaused(id);
     await new UnitReplacement(this.unitControl(), id, this.file(id)).replace({ content, old, paused, previous });
     return { instance: await this.describeManaged(id, content), previous, applied: !paused };

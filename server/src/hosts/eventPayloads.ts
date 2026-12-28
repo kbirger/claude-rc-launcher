@@ -2,6 +2,7 @@ import type { InstancesPayload } from "../instances";
 import type { ProcessesPayload, ProcessNode, SessionsPayload, TreeState } from "../sessions";
 import { isObject } from "../shared/requests";
 import type { StepName } from "../updates";
+import type { SignBinding } from "./NodeStreamState";
 import type { NodeTopicName, NodeTopics } from "./nodeTopics";
 
 const STEPS: Record<StepName, true> = {
@@ -102,9 +103,23 @@ export function asProcesses(value: unknown): ProcessesPayload | undefined {
   return { ...head, processes, ...(truncated ? { truncated } : {}) };
 }
 
-type FieldKind = "text" | "number" | "text?" | "number?";
+/** The longest base64 text of one part of a sign request. */
+export const MAX_BLOB_CHARS = 100_000;
+
+/** The host binding of a sign request, checked and copied with its three texts only. */
+export function asSignBinding(value: unknown): SignBinding | undefined {
+  if (!isObject(value)) return undefined;
+  const { hostKey, sessionId, signature } = value;
+  if (!isText(hostKey, MAX_BLOB_CHARS) || !isText(sessionId, MAX_BLOB_CHARS)) return undefined;
+
+  return isText(signature, MAX_BLOB_CHARS) ? { hostKey, sessionId, signature } : undefined;
+}
+
+type FieldKind = "text" | "number" | "text?" | "number?" | "connect?" | "binding?";
 
 const FIELD_CHECKS: Record<FieldKind, (value: unknown) => boolean> = {
+  "connect?": (value) => value === undefined || value === "connect",
+  "binding?": (value) => value === undefined || asSignBinding(value) !== undefined,
   text: isStr,
   number: (value) => typeof value === "number" && Number.isFinite(value),
   "text?": (value) => value === undefined || isStr(value),
@@ -113,8 +128,22 @@ const FIELD_CHECKS: Record<FieldKind, (value: unknown) => boolean> = {
 
 /** The `ssh.`, `sudo.` and `authentik.` events that a hub takes from a node, with the fields of each. A `?` marks an optional field. */
 const HOST_EVENT_FIELDS = {
-  "ssh.request": { requestId: "text", instanceId: "text", targetId: "text", minutes: "number?", reason: "text?" },
-  "ssh.sign": { signId: "text", grantId: "text", keyBlob: "text", data: "text", flags: "number" },
+  "ssh.request": {
+    requestId: "text",
+    instanceId: "text",
+    targetId: "text",
+    minutes: "number?",
+    reason: "text?",
+    trigger: "connect?",
+  },
+  "ssh.sign": {
+    signId: "text",
+    grantId: "text",
+    keyBlob: "text",
+    data: "text",
+    flags: "number",
+    binding: "binding?",
+  },
   "ssh.instance-off": { instanceId: "text" },
   "sudo.request": { requestId: "text", instanceId: "text", nonce: "text", reason: "text?" },
   "sudo.instance-off": { instanceId: "text" },
@@ -140,7 +169,9 @@ export function asHostEvent(name: string, record: Record<string, unknown>): Host
   const entries = Object.entries(fields);
   if (!entries.every(([key, kind]) => FIELD_CHECKS[kind](record[key]))) return undefined;
   const value = Object.fromEntries(
-    entries.filter(([key]) => record[key] !== undefined).map(([key]) => [key, record[key]]),
+    entries
+      .filter(([key]) => record[key] !== undefined)
+      .map(([key, kind]) => [key, kind === "binding?" ? asSignBinding(record[key]) : record[key]]),
   );
 
   return { name, value } as HostEventMessage;

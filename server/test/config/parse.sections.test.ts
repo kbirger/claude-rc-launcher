@@ -190,6 +190,7 @@ describe("parseConfig: the file as a whole", () => {
       claudeRcArgs: ["--spawn", "same-dir"],
       namePrefix: "",
       installSkill: true,
+      installSshConfig: true,
       userAuth: {
         mode: "oidc",
         oidc: {
@@ -225,6 +226,7 @@ describe("parseConfig: the file as a whole", () => {
       claudeRcArgs: ["--spawn", "same-dir"],
       namePrefix: "",
       installSkill: true,
+      installSshConfig: true,
       node: {
         tls: { stateDir: "/var/lib/claude-rc-launcher", names: ["n.internal"] },
         auth: { hubKeys: [], secretHashes: [SHA] },
@@ -248,6 +250,7 @@ describe("parseConfig: [instance]", () => {
       claudeRcArgs: ["--spawn", "same-dir"],
       namePrefix: "",
       installSkill: true,
+      installSshConfig: true,
     });
     expect(config.sshAuthSock).toBeUndefined();
   });

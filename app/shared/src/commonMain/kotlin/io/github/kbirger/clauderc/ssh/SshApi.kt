@@ -48,7 +48,7 @@ data class PendingSlot(
 
 /**
  * An SSH grant that waits for the owner. [nodeName] is the display name of the node, which the owner can change on
- * the hub. The id stays the same.
+ * the hub. The id stays the same. [connect]: an SSH connection asked for the grant, so it has no reason.
  */
 data class SshGrant(
     val id: String,
@@ -58,6 +58,7 @@ data class SshGrant(
     val reason: String?,
     val maintenance: Boolean,
     val nodeName: String = nodeId,
+    val connect: Boolean = false,
 )
 
 private val SECRET_BASE64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
@@ -155,6 +156,7 @@ private fun grantOf(item: JsonObject): SshGrant =
         minutes = (item["minutes"] as? JsonPrimitive)?.longOrNull?.toInt() ?: 0,
         reason = (item["reason"] as? JsonPrimitive)?.content,
         maintenance = item["maintenance"] is JsonObject,
+        connect = item.text("trigger") == "connect",
     )
 
 private fun JsonElement?.asObject(): JsonObject = this as? JsonObject ?: error("The hub sent an unexpected answer")

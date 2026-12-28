@@ -9,7 +9,7 @@
   import ResponsiveSheetContent from "#lib/components/ResponsiveSheetContent.svelte";
   import { untrack } from "svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
-  import type { Grant, Maintenance, SshStatus } from "./api";
+  import { CONNECT_TEXT, type Grant, type Maintenance, type SshStatus } from "./api";
   import { createApproveModel, listText as list, maintenanceHeadline as headline } from "./approve.svelte";
   import { unlockWays } from "./unlock";
 
@@ -110,6 +110,9 @@
           </div>
         {/if}
       </dl>
+      {#if grant.trigger === "connect"}
+        <p class="text-sm">{CONNECT_TEXT}</p>
+      {/if}
       {#if work}
         <Alert.Root role="note" variant="destructive">
           <Alert.Description class="{wrap} grid gap-1">
