@@ -72,8 +72,14 @@ export class ClientConfigFiles {
   private running: Promise<void> | undefined;
   /** The log lines of the last run. The hub sends the targets often, so the same line is not repeated. */
   private said: string[] = [];
+  /**
+   * False until this process wrote the config, where a file does not show who can write to it. `ssh` refuses a file that
+   * others can write, so the first run makes the file again also when its text is right.
+   */
+  private trusted: boolean;
 
   constructor(private readonly options: ClientConfigOptions) {
+    this.trusted = options.files.showsAccess;
     this.folder = join(options.sshFolder, FOLDER_NAME);
     this.file = join(options.sshFolder, CONFIG_NAME);
     this.include = new ConfigInclude({
@@ -143,7 +149,7 @@ export class ClientConfigFiles {
     await this.removeStaged();
 
     const keys = publicKeys(targets);
-    if (old === config.text) await this.writeKeys(keys, targets);
+    if (old === config.text && this.trusted) await this.writeKeys(keys, targets);
     else await this.replaceConfig(config, () => this.writeKeys(keys, targets));
     await this.removeKeys((id) => !keys.has(id));
     await this.include.ensure(config.probes[0]);
@@ -183,6 +189,7 @@ export class ClientConfigFiles {
       await this.checkAll(staged, config.probes);
       await writeKeys();
       await rename(staged, this.file);
+      this.trusted = true;
     } finally {
       await removeQuietly(staged);
     }

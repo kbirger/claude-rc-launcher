@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../../src/config/parse";
-import { checkWindowsConfig, windowsSshConfig } from "../../../src/platform/windows/wiring";
+import { windowsConfigCheck, windowsSshConfig } from "../../../src/platform/windows/wiring";
 import { publicKeyBlob } from "../../../src/ssh/agentproto";
 import type { TargetSummary } from "../../../src/ssh/node/SshBroker";
 
@@ -42,8 +42,9 @@ describe.skipIf(!REAL)("the ssh config of a Windows node, with the real ssh.exe"
   test("a session reaches the target by name and by address, and other shells and hosts see no change", async () => {
     await make().apply([target]);
     expect(logs).toEqual([]);
+    const check = windowsConfigCheck();
     const ask = async (destination: string, agent?: string) =>
-      (await checkWindowsConfig(inSsh("config"), destination, agent)).stdout;
+      (await check(inSsh("config"), destination, agent)).stdout;
 
     for (const destination of ["nas", "root@10.0.0.2"]) {
       const found = await ask(destination, AGENT);
@@ -55,7 +56,7 @@ describe.skipIf(!REAL)("the ssh config of a Windows node, with the real ssh.exe"
     expect(await ask("other", AGENT)).not.toContain("port 2222\n");
   });
 
-  test("the config of the owner keeps its text and its access list", async () => {
+  test("the config of the owner keeps its text and its access entries, and no other account gets access", async () => {
     await make().apply([target]);
     rmSync(inSsh("config"));
     writeFileSync(inSsh("config"), "Host mine\r\n  Port 99\r\n");
@@ -66,7 +67,10 @@ describe.skipIf(!REAL)("the ssh config of a Windows node, with the real ssh.exe"
     expect(logs).toEqual([]);
     const text = readFileSync(inSsh("config"), "utf8");
     expect(text).toMatch(/^Include [A-Za-z]:\/.*\/config\.claude-rc\nHost mine\r\n {2}Port 99\r\n$/);
-    expect(listOf()).toBe(before);
+    // Windows adds the entries of the new file, which has those of the private folder of the node: no other account.
+    const added = [" BUILTIN\\Administrators:(I)(F)", " NT AUTHORITY\\SYSTEM:(I)(F)"];
+    expect(added.reduce((list, entry) => list.replace(entry, ""), listOf())).toBe(before);
+    expect(readdirSync(join(home, ".ssh", "claude-rc")).sort()).toEqual(["known_hosts", "nas.pub"]);
   });
 
   test("a second run changes nothing, and an empty list removes the files of the node", async () => {
@@ -80,12 +84,13 @@ describe.skipIf(!REAL)("the ssh config of a Windows node, with the real ssh.exe"
     expect(logs).toEqual([]);
   });
 
-  test("a config that all users can read is left alone, and the log has the line to add", async () => {
+  test("a file of the node that all users can change breaks ssh.exe, and the next start of the node repairs it", async () => {
     await make().apply([target]);
-    writeFileSync(inSsh("config"), "Host mine\n");
     icacls(inSsh("config.claude-rc"), "/grant", "*S-1-5-32-545:(M)");
+    const ask = () => windowsConfigCheck()(inSsh("config"), "other");
+    expect((await ask()).code).not.toBe(0);
     await make().apply([target]);
-    expect(readFileSync(inSsh("config"), "utf8")).toBe("Host mine\n");
-    expect(logs.join("\n")).toContain("by hand: Include ");
+    expect((await ask()).code).toBe(0);
+    expect(logs).toEqual([]);
   });
 });

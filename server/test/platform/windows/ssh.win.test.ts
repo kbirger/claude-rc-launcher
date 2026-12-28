@@ -760,6 +760,24 @@ describe("access on the first connection on a Windows node, on fake pipes", () =
     await node.stop();
   });
 
+  test("an instance that starts again while another one loses its agent keeps its new token and agent", async () => {
+    const list = [instance(ID1, true), instance(ID2, true)];
+    const { bridge, calls, node } = make(list);
+    await node.start();
+    const start = (id: string) => defined(bridge.env)(id, { ssh: true, sudo: false });
+    start(ID1);
+    start(ID2);
+    list.splice(0, 2, instance(ID1, false), instance(ID2, false));
+    const updated = defined(node.instances).update?.(ID1, { sshRequests: false });
+    // The agent of the first instance closes now, so the reconcile waits with its old list.
+    while (!calls.includes(`stop ${ID1}`)) await Promise.resolve();
+    start(ID2);
+    await updated;
+    expect(calls.filter((call) => call === `stop ${ID2}`)).toHaveLength(1);
+    expect(calls.filter((call) => call === "ssh.instance-off")).toHaveLength(1);
+    await node.stop();
+  });
+
   test("the targets of the hub go into the ssh config, unless the owner turned it off", async () => {
     const written = make([]);
     await written.node.start();

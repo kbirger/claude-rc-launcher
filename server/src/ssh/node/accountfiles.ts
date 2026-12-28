@@ -10,7 +10,9 @@ export interface AccountFiles {
   configPath(path: string): string;
   /** The entry, when it is a real file or folder of this account and no link. Undefined when nothing is there, else an error. */
   own(path: string, kind: "file" | "folder"): Promise<Stats | undefined>;
-  /** Whether others can write to the entry. False when the platform cannot tell from the entry: `ssh` then checks it. */
+  /** Whether an entry says who can write to it. If not, the two questions below always answer false. */
+  readonly showsAccess: boolean;
+  /** Whether others can write to the entry. */
   othersCanWrite(stats: Stats): boolean;
   /** As `othersCanWrite`, for a file of the owner that `ssh` takes also when a group of this account alone can write. */
   strangersCanWrite(stats: Stats): boolean;

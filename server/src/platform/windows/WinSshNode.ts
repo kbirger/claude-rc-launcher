@@ -1,3 +1,4 @@
+import { settledWithin } from "../../shared/settledwithin";
 import { AGENT_VARIABLE, GrantTable, PendingSigns, SshBroker, serialSync, withSync } from "../../ssh";
 import type { AgentTransport, InstanceAgentOptions, NodeSsh, SshManagedRoutes, SshNodeOptions } from "../../ssh";
 import { SUDO_SKILL_DIR, SudoBroker } from "../../sudo";
@@ -11,6 +12,9 @@ import { WinSshControl } from "./WinSshControl";
 
 /** How long the result of the client check stays valid for the settings help and for a change of the setting. */
 export const CLIENT_CACHE_MS = 30_000;
+
+/** How long a stop waits for a write of the ssh config. A check of many targets can take longer. */
+const CONFIG_STOP_WAIT_MS = 1000;
 
 /** What a waiting sudo request reads when its instance turns sudo requests off, as on Linux. */
 const SUDO_INSTANCE_OFF = "the instance stopped sudo requests";
@@ -52,6 +56,8 @@ export class WinSshNode {
   private pipe = "";
   /** True once the sudo skill is in the home of the service user. A failure leaves it false, so the next sync tries again. */
   private sudoSkillDeployed = false;
+  /** The last change of the ssh config. Neither the start nor an answer to the hub waits for it. */
+  private writing: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly options: WindowsSshOptions,
@@ -61,7 +67,7 @@ export class WinSshNode {
     this.broker = new SshBroker({
       events: options.events,
       onTargets: (targets) => {
-        if (this.writesConfig()) void parts.clientConfig.apply(targets);
+        if (this.writesConfig()) this.writing = parts.clientConfig.apply(targets);
       },
     });
     this.signs = new PendingSigns(options.events);
@@ -99,6 +105,7 @@ export class WinSshNode {
         await settled();
         await this.agents.closeAll();
         await this.control.stop().catch(() => {});
+        await settledWithin(this.writing, CONFIG_STOP_WAIT_MS);
       },
     };
   }
@@ -166,12 +173,15 @@ export class WinSshNode {
 
   /**
    * Narrows the token of each instance that turned a kind off or is gone, and says so. A token never widens here: an
-   * instance that turns a kind on gets a new token when it starts again.
+   * instance that turns a kind on gets a new token when it starts again. Such a start can happen while this waits for an
+   * agent to close. `wanted` is older than the new token then, so that token stays.
    */
   private async reconcile(): Promise<void> {
+    const before = new Map(this.withToken);
     const wanted = allowOfEach(await this.options.instances.list());
 
-    for (const [id, current] of [...this.withToken]) await this.keepOnly(id, current, wanted.get(id) ?? NOTHING);
+    for (const [id, current] of before)
+      if (this.withToken.get(id) === current) await this.keepOnly(id, current, wanted.get(id) ?? NOTHING);
 
     if ([...wanted.values()].some((allow) => allow.sudo)) await this.deploySudoSkill();
   }
@@ -266,7 +276,7 @@ export class WinSshNode {
 
   private async start(sync: () => Promise<void>): Promise<void> {
     // An earlier start can have written the files, before the owner turned them off.
-    if (!this.writesConfig()) void this.parts.clientConfig.remove();
+    if (!this.writesConfig()) this.writing = this.parts.clientConfig.remove();
 
     try {
       await this.openControl();

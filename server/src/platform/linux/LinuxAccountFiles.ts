@@ -9,6 +9,8 @@ const WRITE_FOR_ALL = 0o002;
 
 /** The `.ssh` files of the account on Linux: the owner and the mode of an entry say who can use it. */
 export class LinuxAccountFiles implements AccountFiles {
+  readonly showsAccess = true;
+
   configPath(path: string): string {
     return path;
   }

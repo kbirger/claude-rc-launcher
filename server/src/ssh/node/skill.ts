@@ -32,7 +32,7 @@ The owner gives you temporary access to a machine and approves each request on a
 
    If it prints \`identityagent $CLAUDE_RC_SSH_AGENT\` or the value of that variable, use [Connect directly](#connect-directly). If it prints nothing, another value or an error, use [Ask first](#ask-first). This is normal for an instance that did not restart after an update.
 
-   On a Windows machine, the \`ssh\` of Git Bash cannot use this access. There, write \`C:/Windows/System32/OpenSSH/ssh.exe\` in place of \`ssh\` in this command and in all commands of Connect directly. For \`git\`, add \`-c core.sshCommand=C:/Windows/System32/OpenSSH/ssh.exe\` after the word \`git\`. For \`scp\`, use \`scp.exe\` of the same folder.
+   On a Windows machine, the \`ssh\` of Git Bash cannot use this access. There, write \`C:/Windows/System32/OpenSSH/ssh.exe\` in place of \`ssh\` in this command and in all commands of Connect directly. For \`git\`, add \`-c core.sshCommand=C:/Windows/System32/OpenSSH/ssh.exe\` after the word \`git\`. For \`scp\`, use \`scp.exe\` of the same folder. If that \`ssh.exe\` is missing, or \`ssh.exe -V\` shows a version older than 9.0, use [Ask first](#ask-first).
 
 ## Connect directly
 

@@ -225,8 +225,8 @@ switch.
 - **Linux:** the socket is `agent.sock` in the folder of the instance, next to `control.sock`, with the same owner and
   mode. The unit gets `CLAUDE_RC_SSH_AGENT=<path>`.
 - **Windows:** the agent is a named pipe with a random name, new at each start of the instance. `WinSshNode` sets the
-  variable next to `CLAUDE_RC_SSH_CONTROL`. It uses the form `//./pipe/<name>`, because `ssh.exe` ignores backslashes
-  in `IdentityAgent` (`grantconfig.ts`).
+  variable next to `CLAUDE_RC_SSH_CONTROL`. The value has the form `\\.\pipe\<name>`: Git Bash changes a value that
+  starts with slashes, and `ssh.exe` takes both forms from a variable.
 
 The agent keeps the binding of each client connection. It answers:
 

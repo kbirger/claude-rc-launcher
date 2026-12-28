@@ -1,6 +1,6 @@
 // The parts of a Windows machine: processes, the service token, the registry, icacls and the SSH pipes. Only the entry
 // point and the driver use them.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../config";
 import { bunRunner, run, runAsync } from "../../shared/runner";
@@ -26,7 +26,7 @@ import { ownerSid } from "./owner";
 import { currentUserSid, sshPipes } from "./pipe";
 import { replaceKeepingAccess } from "./replacefile";
 import type { WinSshParts } from "./ssh";
-import { checkSshClientHere, clientDirs } from "./sshclient";
+import { checkSshClientHere } from "./sshclient";
 import { runIcacls } from "./sshfiles";
 import { restrictedSpawn, serviceAdminState } from "./token";
 import { windowsTrust } from "./trust";
@@ -53,19 +53,24 @@ export const pipeInstanceAgent = (options: InstanceAgentOptions): InstanceAgent 
  */
 export const WIN_SESSION_TEST = `if not defined ${AGENT_VARIABLE} exit 1`;
 
-/** The `ssh.exe` of this machine, from the folder that the client check takes too. */
-const sshProgram = (): string | undefined =>
-  clientDirs(process.env)
-    .map((dir) => join(dir, "ssh.exe"))
-    .find((path) => existsSync(path));
+/**
+ * Asks the `ssh.exe` that passes the client check, which also runs the logins of a grant. Another `ssh` can come first on
+ * the PATH, for example that of Git. The path stays, because one change of the config asks many questions.
+ */
+export function windowsConfigCheck(): ConfigCheck {
+  let ssh: string | undefined;
 
-/** Asks the `ssh.exe` of this machine. Another `ssh` can come first on the PATH, for example that of Git. */
-export const checkWindowsConfig: ConfigCheck = async (file, destination, agent) => {
-  const ssh = sshProgram();
-  if (!ssh) return { code: 127, stdout: "", stderr: "the Windows OpenSSH client is not installed" };
-  const result = await checkConfig(file, destination, agent, ssh);
-  return { ...result, stdout: result.stdout.replaceAll("\r\n", "\n") };
-};
+  return async (file, destination, agent) => {
+    if (ssh === undefined) {
+      const client = await checkSshClientHere();
+      if (!client.ok) return { code: 127, stdout: "", stderr: client.reason };
+      ssh = client.sshPath;
+    }
+
+    const result = await checkConfig(file, destination, agent, ssh);
+    return { ...result, stdout: result.stdout.replaceAll("\r\n", "\n") };
+  };
+}
 
 /** The ssh config of the targets, in the `.ssh` folder of the service user. */
 export function windowsSshConfig(cfg: Config, log: (line: string) => void): ClientConfigFiles {
@@ -73,7 +78,7 @@ export function windowsSshConfig(cfg: Config, log: (line: string) => void): Clie
     sshFolder: join(cfg.serviceHome, ".ssh"),
     owner: cfg.node?.tls.stateDir ?? cfg.stateDir,
     sessionTest: WIN_SESSION_TEST,
-    check: checkWindowsConfig,
+    check: windowsConfigCheck(),
     files: new WindowsAccountFiles({ sid: currentUserSid, icacls: runIcacls, swap: replaceKeepingAccess }),
     log,
   });

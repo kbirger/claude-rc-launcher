@@ -969,7 +969,7 @@ The hub runs only on Linux. A node can run on Linux or Windows. The flow is the 
 
 | Part                            | Linux node                                                                                                                                 | Windows node                                                                                                               |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| Access on the first connection  | Yes. Read [Access on the first connection](#access-on-the-first-connection).                                                               | Not yet. Sessions use `claude-rc ssh request`.                                                                             |
+| Access on the first connection  | Yes. Read [Access on the first connection](#access-on-the-first-connection).                                                               | Yes, with the Windows `ssh.exe`. Read [SSH requests on a Windows node](#ssh-requests-on-a-windows-node).                   |
 | Control channel                 | One Unix socket for each instance, `/run/claude-rc-ssh/<instance>/control.sock`. The folder has mode 700 and belongs to the instance user. | One named pipe for the node, `\\.\pipe\claude-rc-control-<hex>`. Each instance has its own token in `CLAUDE_RC_SSH_TOKEN`. |
 | How the node knows the instance | The socket that the session opened                                                                                                         | The token that the session sends                                                                                           |
 | Agent of a grant                | A Unix socket in the folder of the instance                                                                                                | A named pipe, `\\.\pipe\claude-rc-agent-<hex>`. Only SYSTEM and the service user can open it.                              |
@@ -1016,12 +1016,12 @@ The files `<state_dir>/ssh/vault.json` and `<state_dir>/ssh/targets.json` hold a
 
 A Windows node can host sessions that ask for access. The steps are the same as on a Linux node. These points are different:
 
-- A plain `ssh <target>` does not ask for access yet. A session runs `claude-rc ssh request` and then the printed command.
 - The node needs the Windows OpenSSH client, version 9.0 or newer. The install script checks for it. If it is missing, the script installs it. The switch `-NoSshClient` skips this step.
 - The node checks the client at start and before each grant. If the client is missing or too old, the setting Allow SSH requests is not offered. The node gives the reason.
 - Access on the first connection works with `C:\Windows\System32\OpenSSH\ssh.exe` only. In PowerShell, `ssh` is this program. In Git Bash, `ssh` is the program of Git for Windows. It cannot use named pipes, so a session writes the full path of `ssh.exe` there. For Git, set `core.sshCommand` to that path.
-- The node writes `config.claude-rc` and the folder `claude-rc` into `%USERPROFILE%\.ssh` of the service user, and the `Include` line into `config` there. That file keeps its access list. If the path of the profile has a space, the node writes nothing and logs the reason. Use `claude-rc ssh request` then.
-- If `ssh.exe` cannot use `config` because of its access list, the node logs the reason and does not add the line.
+- The node writes `config.claude-rc` and the folder `claude-rc` into `%USERPROFILE%\.ssh` of the service user, and the `Include` line into `config` there. Everybody who could use `config` still can. SYSTEM and Administrators get access too, and no other account. If the path of the profile has a space, the node writes nothing and logs the reason. Use `claude-rc ssh request` then.
+- `ssh.exe` refuses every connection with `Bad permissions` when other users can change `config` or `config.claude-rc`. The node writes `config.claude-rc` again at each start, so a restart of the node repairs that file. It does not check or change the access list of `config`.
+- If the node cannot finish a change of `config`, it puts the old file back. If that fails too, the log names the copy in the folder `claude-rc`.
 - The agent and the control channel are named pipes. A session finds them in the variables `CLAUDE_RC_SSH_CONTROL` and `CLAUDE_RC_SSH_TOKEN`. Each start of an instance makes a new token.
 - The printed command starts with the full path of `ssh.exe`. Use that path. The `ssh` program of Git for Windows cannot use the pipe.
 - The grant files are in the `ssh` folder of the data folder of the node. Only SYSTEM, Administrators and the service user can open that folder.
