@@ -13,8 +13,8 @@ export type StepName =
   | "up-to-date";
 
 /**
- * The `id` of a check that no update asked for: the authentik host does one after it starts with another version. It says
- * how authentik is now, so it settles the authentik warning of any earlier update.
+ * The `id` of a check that no update asked for: the authentik host does the blueprint step after it starts with
+ * another version. It says how authentik is now, so it settles the authentik warning of any earlier update.
  */
 export const CURRENT_CHECK = "current";
 

@@ -78,8 +78,8 @@ function recheckOf(env: UpdateEnv, hooks: UpdateHooks): BlueprintRecheck | undef
     io: blueprintIo,
     settings: authentik,
     version: env.version,
-    // A build from source has no release, so there is nothing to compare with.
-    ...(RELEASE_TAG_RE.test(env.version)
+    // A build from source has no release. A copy that runs from another place must not touch the blueprint folder.
+    ...(RELEASE_TAG_RE.test(env.version) && env.execPath === env.layout.bin
       ? { runningBlueprint: () => fetchBlueprint(env, `v${normalizeVersion(env.version)}`) }
       : {}),
     report: (result) => {

@@ -619,6 +619,9 @@ If the new binary is the same as the installed one, the command prints `already 
 If it is different, the command keeps the old binary as `/usr/local/bin/claude-rc-launcher.prev`, installs the new
 one through `sudo` and restarts the service. It then waits up to 30 seconds for the service to stay active.
 
+On the authentik host, the new agent also installs the authentik blueprint of its release, about 2 minutes after the
+restart. Read [The authentik blueprint](updates.md#the-authentik-blueprint).
+
 If the service does not become active and stay active, the command puts the `.prev` binary back, restarts the service
 and prints the last 15 log lines. It then stops with an error.
 

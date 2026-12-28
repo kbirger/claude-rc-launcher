@@ -15,6 +15,7 @@ import type { ServiceLayout, UpdateEnv } from "../../../src/platform/linux/updat
 import { sha256 } from "../../../src/updates/release";
 import type { RunResult } from "../../../src/updates/release";
 import { createClientVersions, UpdateRefused } from "../../../src/updates/updater";
+import { fakeTimers } from "../../faketimers";
 import { rejection, defined, requestUrl } from "../../support";
 
 const BASE = "https://github.com/kbirger/claude-rc-launcher/releases";
@@ -949,6 +950,28 @@ describe("createServiceUpdater authentik", () => {
     expect(updateReport.status).toBe("restarting");
     expect(updateReport.authentik?.status).toBe("failed");
     expect(updateReport.authentik?.error).toContain("blueprint");
+  });
+
+  test("the installed agent of a release gets the blueprint of its own release after a start, and no other copy does", async () => {
+    for (const [overrides, asks] of [
+      [{ version: "2.0.0" }, true],
+      [{ version: "2.0.0", execPath: "/tmp/claude-rc-launcher" }, false],
+      [{ version: "dev" }, false],
+    ] as const) {
+      const timers = fakeTimers();
+      const io = { ...blueprintIo([]), timers };
+      const machine = fakeMachine({
+        release: { service: "service 2.0.0", client: "client 2.0.0", blueprint: true },
+        overrides: { authentik: SETTINGS, blueprintIo: io, ...overrides },
+      });
+      const updater = createServiceUpdater(machine.env);
+      await updater.background?.start?.();
+      expect(machine.requested).toEqual([]);
+      await timers.advance(120_000);
+      updater.background?.stop?.();
+      const asked = machine.requested.some((item) => item.endsWith("v2.0.0/claude-rc-sudo-blueprint.yaml"));
+      expect(asked).toBe(asks);
+    }
   });
 
   test("the read-back limit is min(90 s, 150 s minus the time used), at least 5 s", () => {
