@@ -217,5 +217,5 @@ This task waits for a hand test on a real Windows node, which needs the owner's 
 ## After the tasks
 
 - [ ] Review of the whole change against the spec, with the Review Focus above.
-- [ ] A test build, and a hand test on `kirhub` with a real target and the phone. Both need the owner's approval first.
+- [x] A test build, and a hand test on `kirhub` with a real target and the phone. Both need the owner's approval first.
 - [ ] The title of the pull request becomes `feat(ssh): ssh access that asks on the first connection`.

@@ -978,7 +978,7 @@ The hub runs only on Linux. A node can run on Linux or Windows. The flow is the 
 | The `ssh-access` skill          | Written at each start and after each change of the instances                                                                               | Written once at start, when the client check passes                                                                        |
 | As a managed target             | The node runs the install script as the target account and checks that sshd reads the key file                                             | The node runs a PowerShell install script. It does not check the sshd configuration.                                       |
 
-SSH requests on a Windows node are built and have tests, but nobody tried them on a real Windows machine yet. Read [Known open checks](#known-open-checks).
+Access on the first connection was tried on one real Windows machine, with a real target and approvals on a phone. Read [Known open checks](#known-open-checks) for what is not tested.
 
 ## What it does not do
 
@@ -1033,8 +1033,8 @@ A Windows node can host sessions that ask for access. The steps are the same as 
 - The key on Asuswrt-Merlin was not tested across a reboot.
 - The router version of the provisioner script was not tested on a real router. Read [The router version](#the-router-version).
 - The provisioner was not tested with a real `claude` session and a real phone. The hand checks above are open.
-- The Windows install script ran on one real Windows machine, for the node and for sudo approval. SSH requests were not tried on that machine.
-- SSH requests on a Windows node were not tested with the real service account or with a second Windows user.
+- The Windows install script ran on one real Windows machine, for the node, for sudo approval and for access on the first connection.
+- SSH requests on a Windows node were not tested with a second Windows user.
 - The Windows install steps that add the OpenSSH client were not run on a machine that lacked it.
 - The passkey flow was proven on one phone.
 - Push delivery to Android Chrome was not tested by hand.
