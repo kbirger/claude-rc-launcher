@@ -211,8 +211,8 @@ This task waits for a hand test on a real Windows node, which needs the owner's 
 
 - Modify: `server/src/platform/windows/WinSshNode.ts`, `pipe.ts`, `wiring.ts`, and their tests
 
-- [ ] **Step 1 (hand test):** With a temporary config file and a stand-in agent on a pipe, find out with `ssh.exe`: which `exec` text is true only with the variable set; whether `IdentityAgent $CLAUDE_RC_SSH_AGENT` takes `//./pipe/<name>`; whether `session-bind` arrives; whether `ssh.exe` accepts the access list of the files. Write the results into the spec. If one fails, stop here and leave Windows on today's flow.
-- [ ] **Step 2:** Failing tests, then the agent pipe and the variable for each start of an instance, the config files with access lists, and the `exec` text of the platform. Verify. Commit `feat(ssh): access on the first connection on Windows`.
+- [x] **Step 1 (hand test):** With a temporary config file and a stand-in agent on a pipe, find out with `ssh.exe`: which `exec` text is true only with the variable set; whether `IdentityAgent $CLAUDE_RC_SSH_AGENT` takes `//./pipe/<name>`; whether `session-bind` arrives; whether `ssh.exe` accepts the access list of the files. Write the results into the spec. If one fails, stop here and leave Windows on today's flow.
+- [x] **Step 2:** Failing tests, then the agent pipe and the variable for each start of an instance, the config files with access lists, and the `exec` text of the platform. Verify. Commit `feat(ssh): access on the first connection on Windows`.
 
 ## After the tasks
 

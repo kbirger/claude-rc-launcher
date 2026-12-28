@@ -2,7 +2,9 @@ import { HostPlatform } from "../../shared/HostPlatform";
 import { accountRunAs } from "../../ssh";
 import type {
   AgentTransport,
+  ClientConfigFiles,
   GrantAgentFactory,
+  InstanceAgentOptions,
   NodeSsh,
   NodeSshOptions,
   ScriptRunner,
@@ -10,6 +12,7 @@ import type {
 } from "../../ssh";
 import type { SshClientCheck } from "./sshclient";
 import type { RunIcacls } from "./sshfiles";
+import type { InstancePipe, WinInstanceAgent } from "./WinInstanceAgents";
 import type { WinSshBridge } from "./WinSshBridge";
 import { CLIENT_CACHE_MS, WinSshNode } from "./WinSshNode";
 
@@ -31,14 +34,22 @@ export interface WinSshParts {
   /** The SID of the service user. */
   sid: () => string;
   icacls: RunIcacls;
-  /** The transport of the control pipe and of the agent pipe of a grant. */
-  transports: (sid: () => string) => { control: () => AgentTransport; agent: (grantId: string) => AgentTransport };
+  /** The transport of the control pipe, of the agent pipe of a grant and of the agent pipe of an instance. */
+  transports: (sid: () => string) => {
+    control: () => AgentTransport;
+    agent: (grantId: string) => AgentTransport;
+    instance: () => InstancePipe;
+  };
   deploySkill: NonNullable<NodeSshOptions["deploySkill"]>;
   runScript: ScriptRunner;
   /** One line for each failure. */
   log: (line: string) => void;
   /** Makes the agent of a grant, on the pipe that `transports` gives. */
   createAgent: GrantAgentFactory;
+  /** Makes the SSH agent of an instance, on the pipe that `transports` gives. */
+  createInstanceAgent: (options: InstanceAgentOptions) => WinInstanceAgent;
+  /** The ssh config of the targets, in the `.ssh` folder of the service user. Neither call rejects. */
+  clientConfig: Pick<ClientConfigFiles, "apply" | "remove">;
 }
 
 export { CLIENT_CACHE_MS };

@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import type { Server, Socket } from "node:net";
 import { join } from "node:path";
 import type { AgentTransport } from "../../ssh";
+import type { InstancePipe } from "./WinInstanceAgents";
 
 // Named pipes for the SSH agent of a grant on a Windows node. The pipe is served by node:net. A pipe that the full
 // service token makes has no entry for the service user alone, and a restricted session cannot open it. So after
@@ -168,13 +169,18 @@ export function pipeTransport(options: PipeTransportOptions): AgentTransport {
   };
 }
 
-/** The pipes of a node: one control pipe, and one pipe for the agent of each grant. `sid` is read at each use. */
+/** The pipes of a node: one control pipe, one for the agent of each grant and one for each start of an instance. `sid` is read at each use. */
 export function sshPipes(sid: () => string): {
   control: () => AgentTransport;
   agent: (grantId: string) => AgentTransport;
+  instance: () => InstancePipe;
 } {
   return {
     control: () => pipeTransport({ name: newPipeName("control"), sid: sid() }),
     agent: (_grantId: string) => pipeTransport({ name: newPipeName("agent"), sid: sid() }),
+    instance: () => {
+      const name = newPipeName("instance");
+      return { name, transport: pipeTransport({ name, sid: sid() }) };
+    },
   };
 }

@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
-import { chmod, readFile, rename } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, join } from "node:path";
+import type { AccountFiles } from "./accountfiles";
 import { CHECK_AGENT, hasInclude, NOT_A_TARGET, probeProblem } from "./clientconfig";
 import type { ConfigCheck, ConfigProbe } from "./clientconfig";
-import { removeQuietly, writeNewFile } from "./files";
-import { entryAt, ownEntry, strangersCanWrite } from "./ownedentry";
+import { removeQuietly } from "./files";
+import { entryAt } from "./ownedentry";
 
 /** Two states of a file that nobody changed in between. */
 function sameState(before: Stats | undefined, after: Stats | undefined): boolean {
@@ -31,11 +32,13 @@ export class ConfigInclude {
       /** The folder for the new text until the check is done. It is on the same file system. */
       stage: string;
       check: ConfigCheck;
+      files: AccountFiles;
     },
   ) {
     this.path = join(options.sshFolder, "config");
-    this.line = `Include ${options.file}`;
-    this.included = [options.file];
+    const file = options.files.configPath(options.file);
+    this.line = `Include ${file}`;
+    this.included = [file];
     // An owner can write the line by hand in the short form.
     if (options.sshFolder === join(userInfo().homedir, ".ssh")) this.included.push(`~/.ssh/${basename(options.file)}`);
   }
@@ -60,26 +63,26 @@ export class ConfigInclude {
 
   /** The state of the file, or undefined when there is none. A file that the node must leave alone is an error. */
   private async changeable(): Promise<Stats | undefined> {
-    const stats = await ownEntry(this.path, "file");
+    const { files } = this.options;
+    const stats = await files.own(this.path, "file");
     if (!stats) return undefined;
-    if (strangersCanWrite(stats)) throw new Error(`others can write to ${this.path}`);
+    if (files.strangersCanWrite(stats)) throw new Error(`others can write to ${this.path}`);
     // A rename would part the two names of the file.
     if (stats.nlink > 1) throw new Error(`${this.path} has a second name (a hard link)`);
     return stats;
   }
 
   private async add(probe: ConfigProbe): Promise<void> {
+    const { files } = this.options;
     const before = await this.changeable();
     const old = before ? await readFile(this.path) : Buffer.alloc(0);
     const staged = join(this.options.stage, `.new-${randomUUID()}`);
 
     try {
-      const owner = before && { uid: before.uid, gid: before.gid };
-      await writeNewFile(staged, Buffer.concat([Buffer.from(`${this.line}\n`), old]), owner);
-      if (before) await chmod(staged, before.mode & 0o777);
+      await files.create(staged, Buffer.concat([Buffer.from(`${this.line}\n`), old]), before);
       await this.checkStaged(staged, probe);
       if (!sameState(before, await entryAt(this.path))) throw new Error(`${this.path} changed during the check`);
-      await rename(staged, this.path);
+      await files.replace(staged, this.path);
     } finally {
       await removeQuietly(staged);
     }

@@ -165,7 +165,7 @@ describe("the other files", () => {
 });
 
 describe("isSafeFolder", () => {
-  test.each(["/home/dev/.ssh", "/home/jörg/.ssh", "/home/a@b.c/.ssh"])("%s is safe", (folder) => {
+  test.each(["C:/Users/dev/.ssh", "/home/dev/.ssh", "/home/jörg/.ssh", "/home/a@b.c/.ssh"])("%s is safe", (folder) => {
     expect(isSafeFolder(folder)).toBe(true);
   });
   test.each([
@@ -176,6 +176,8 @@ describe("isSafeFolder", () => {
     "/home/%h",
     "/home/a*",
     "/a\nb",
+    "C:/Users/a b/.ssh",
+    "C:relative",
     "/a\\b",
     "x",
   ])("%j is not safe", (folder) => {

@@ -30,7 +30,9 @@ The owner gives you temporary access to a machine and approves each request on a
    test -n "$CLAUDE_RC_SSH_AGENT" && ssh -G <target> | grep -i '^identityagent'
    \`\`\`
 
-   If it prints \`identityagent $CLAUDE_RC_SSH_AGENT\` or the value of that variable, use [Connect directly](#connect-directly). If it prints nothing, another value or an error, use [Ask first](#ask-first). This is normal on a Windows machine and for an instance that did not restart after an update.
+   If it prints \`identityagent $CLAUDE_RC_SSH_AGENT\` or the value of that variable, use [Connect directly](#connect-directly). If it prints nothing, another value or an error, use [Ask first](#ask-first). This is normal for an instance that did not restart after an update.
+
+   On a Windows machine, the \`ssh\` of Git Bash cannot use this access. There, write \`C:/Windows/System32/OpenSSH/ssh.exe\` in place of \`ssh\` in this command and in all commands of Connect directly. For \`git\`, add \`-c core.sshCommand=C:/Windows/System32/OpenSSH/ssh.exe\` after the word \`git\`. For \`scp\`, use \`scp.exe\` of the same folder.
 
 ## Connect directly
 

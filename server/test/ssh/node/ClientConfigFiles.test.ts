@@ -19,6 +19,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { LinuxAccountFiles } from "../../../src/platform/linux/LinuxAccountFiles";
 import { publicKeyBlob } from "../../../src/ssh/agentproto";
 import type { ConfigCheck } from "../../../src/ssh/node/clientconfig";
 import { ClientConfigFiles } from "../../../src/ssh/node/ClientConfigFiles";
@@ -54,6 +55,7 @@ function files(options: { sshFolder?: string; owner?: string; check?: ConfigChec
     owner: "/var/lib/node",
     sessionTest: SESSION_TEST,
     check: checkConfig,
+    files: new LinuxAccountFiles(),
     log: (line) => {
       logs.push(line);
     },

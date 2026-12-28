@@ -79,7 +79,7 @@ These limits remain:
 - One account on a node is one trust zone. A session can use the socket of another instance of the same account, and so its open grants.
 - A request that an SSH connection started has no reason. The approval page shows "Started by an SSH connection." If you do not expect the connection, deny it.
 - There is no limit on the number of requests. A session that runs `ssh` in a loop can send you many.
-- On a Linux node, the node adds one `Include` line to `~/.ssh/config` of its account. It checks each new file with `ssh -G` before it uses it. Set `install_ssh_config = false` to turn this off. Read [Access on the first connection](ssh-delegation.md#access-on-the-first-connection).
+- A node adds one `Include` line to `~/.ssh/config` of its account. It checks each new file with `ssh -G` before it uses it. Set `install_ssh_config = false` to turn this off. Read [Access on the first connection](ssh-delegation.md#access-on-the-first-connection).
 - If an SSH connection is open when a grant ends, it keeps working.
 - The instance name on a request is a claim of the node, not proof.
 - The hub is a larger target, because it holds the keys. Keep `<state_dir>/ssh` in your backup, and protect it like `hub-key.pem`.

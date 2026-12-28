@@ -20,6 +20,7 @@ import { HttpError } from "../../../src/shared/HttpError";
 import type { AgentTransport, ConnectionHandler, RawConnection } from "../../../src/ssh/node/agenttransport";
 import type { ScriptRunner } from "../../../src/ssh/node/commands";
 import { GrantAgent } from "../../../src/ssh/node/GrantAgent";
+import { InstanceAgent } from "../../../src/ssh/node/InstanceAgent";
 import { SshdDropin } from "../../../src/ssh/node/SshdDropin";
 import type { SshNodeOptions } from "../../../src/ssh/node/types";
 import { noMaintenanceSsh } from "../../fakemachine";
@@ -118,6 +119,7 @@ function grantBody(grantId: string, requestId?: string) {
 const busyPipes: WinSshParts["transports"] = () => ({
   control: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
   agent: () => ({ listen: () => Promise.reject(new Error("pipe busy")) }),
+  instance: () => ({ name: "busy", transport: { listen: () => Promise.reject(new Error("pipe busy")) } }),
 });
 
 /** The parts for a test: all fakes. A part in `overrides` wins. */
@@ -132,6 +134,8 @@ function winParts(overrides: Partial<WinSshParts> = {}): WinSshParts {
     log: () => {},
     // The agent listens on the transport of `transports`: busy pipes, unless the test gives real ones.
     createAgent: (options) => new GrantAgent(options),
+    createInstanceAgent: (options) => new InstanceAgent(options),
+    clientConfig: { apply: () => Promise.resolve(), remove: () => Promise.resolve() },
     ...overrides,
   };
 }
@@ -359,6 +363,7 @@ function listsWhatItSet(): WinSshParts["icacls"] {
 
 /** A control pipe with no pipe: the test opens connections and reads the answer lines. */
 function fakeControlPipe() {
+  let pipes = 0;
   let accept: ((raw: RawConnection) => ConnectionHandler) | undefined;
   const control: AgentTransport = {
     listen: (handler) => {
@@ -391,6 +396,10 @@ function fakeControlPipe() {
   const transports: WinSshParts["transports"] = () => ({
     control: () => control,
     agent: () => ({ listen: () => Promise.reject(new Error("a test opens no agent pipe")) }),
+    instance: () => {
+      const name = `${PIPE_START}claude-rc-instance-${(pipes += 1)}`;
+      return { name, transport: { listen: () => Promise.resolve({ path: name, stop: () => Promise.resolve() }) } };
+    },
   });
   return { transports, open };
 }
@@ -687,4 +696,81 @@ describe("the managed routes of a Windows node", () => {
       expect(ran.at(-1)).toBe("powershell");
     });
   }
+});
+
+describe("access on the first connection on a Windows node, on fake pipes", () => {
+  const targets = [{ id: "nas", account: "root", address: "10.0.0.2" }];
+
+  function make(list: Instance[], installSshConfig?: boolean) {
+    const calls: string[] = [];
+    const bridge = new WinSshBridge();
+    const events = newNodeBus();
+    onNodeEvent(events, (event) => calls.push(event.type));
+    const instances = { list: () => Promise.resolve(list), update: () => Promise.resolve({}) } as unknown as Instances;
+    const node = createWindowsSsh(
+      {
+        cfg: { ...cfg, ...(installSshConfig === undefined ? {} : { installSshConfig }) },
+        instances,
+        events,
+        dir,
+        bridge,
+      },
+      winParts({
+        transports: fakeControlPipe().transports,
+        icacls: listsWhatItSet(),
+        createInstanceAgent: ({ instanceId }) => ({
+          start: () => Promise.resolve(void calls.push(`start ${instanceId}`)).then(() => "pipe"),
+          stop: () => Promise.resolve(void calls.push(`stop ${instanceId}`)),
+        }),
+        clientConfig: {
+          apply: (list) => Promise.resolve(void calls.push(`apply ${list.length}`)),
+          remove: () => Promise.resolve(void calls.push("remove")),
+        },
+      }),
+    );
+    return { bridge, calls, node };
+  }
+
+  test("each start of an instance with SSH requests gets a new agent pipe, and the old one closes", async () => {
+    const { bridge, calls, node } = make([instance(ID1, true)]);
+    await node.start();
+    const start = () => defined(bridge.env)(ID1, { ssh: true, sudo: false }).CLAUDE_RC_SSH_AGENT;
+    expect(start()).toBe(`${PIPE_START}claude-rc-instance-1`);
+    expect(start()).toBe(`${PIPE_START}claude-rc-instance-2`);
+    await node.stop();
+    expect(calls).toEqual([`start ${ID1}`, `start ${ID1}`, `stop ${ID1}`, `stop ${ID1}`]);
+  });
+
+  test("an instance with sudo requests only gets no agent", async () => {
+    const { bridge, calls, node } = make([instance(ID1, false)]);
+    await node.start();
+    expect(defined(bridge.env)(ID1, { ssh: false, sudo: true })).not.toHaveProperty("CLAUDE_RC_SSH_AGENT");
+    await node.stop();
+    expect(calls).toEqual([]);
+  });
+
+  test("an instance that turns SSH requests off loses its agent before the hub hears of it", async () => {
+    const list = [instance(ID1, true)];
+    const { bridge, calls, node } = make(list);
+    await node.start();
+    defined(bridge.env)(ID1, { ssh: true, sudo: false });
+    list.splice(0, 1, instance(ID1, false));
+    await defined(node.instances).update?.(ID1, { sshRequests: false });
+    expect(calls).toEqual([`start ${ID1}`, `stop ${ID1}`, "ssh.instance-off"]);
+    await node.stop();
+  });
+
+  test("the targets of the hub go into the ssh config, unless the owner turned it off", async () => {
+    const written = make([]);
+    await written.node.start();
+    defined(written.node.ssh).broker.setTargets(targets);
+    await written.node.stop();
+    expect(written.calls).toEqual(["apply 1"]);
+
+    const off = make([], false);
+    await off.node.start();
+    defined(off.node.ssh).broker.setTargets(targets);
+    await off.node.stop();
+    expect(off.calls).toEqual(["remove"]);
+  });
 });

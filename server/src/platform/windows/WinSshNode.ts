@@ -1,10 +1,11 @@
-import { GrantTable, PendingSigns, SshBroker, serialSync, withSync } from "../../ssh";
-import type { AgentTransport, NodeSsh, SshManagedRoutes, SshNodeOptions } from "../../ssh";
+import { AGENT_VARIABLE, GrantTable, PendingSigns, SshBroker, serialSync, withSync } from "../../ssh";
+import type { AgentTransport, InstanceAgentOptions, NodeSsh, SshManagedRoutes, SshNodeOptions } from "../../ssh";
 import { SUDO_SKILL_DIR, SudoBroker } from "../../sudo";
 import type { WindowsSshOptions, WinSshParts } from "./ssh";
 import type { SshClientCheck } from "./sshclient";
 import { ensurePrivateFolder, removeStaleGrantFiles } from "./sshfiles";
 import { WindowsGrantPlatform } from "./WindowsGrantPlatform";
+import { WinInstanceAgents } from "./WinInstanceAgents";
 import type { InstanceAllow } from "./WinSshBridge";
 import { WinSshControl } from "./WinSshControl";
 
@@ -40,7 +41,8 @@ export class WinSshNode {
   private readonly grants = new GrantTable();
   private readonly signs: PendingSigns;
   private readonly sudoBroker: SudoBroker;
-  private readonly transports: { control: () => AgentTransport; agent: (grantId: string) => AgentTransport };
+  private readonly transports: ReturnType<WinSshParts["transports"]>;
+  private readonly agents: WinInstanceAgents;
   private readonly control: WinSshControl;
   /** The instances that have a token, with what it allows, so that one that turns a kind off can be reported. */
   private readonly withToken = new Map<string, InstanceAllow>();
@@ -56,10 +58,20 @@ export class WinSshNode {
     private readonly parts: WinSshParts,
     private readonly sshManaged: SshManagedRoutes,
   ) {
-    this.broker = new SshBroker({ events: options.events });
+    this.broker = new SshBroker({
+      events: options.events,
+      onTargets: (targets) => {
+        if (this.writesConfig()) void parts.clientConfig.apply(targets);
+      },
+    });
     this.signs = new PendingSigns(options.events);
     this.sudoBroker = new SudoBroker({ events: options.events });
     this.transports = parts.transports(() => this.sid());
+    this.agents = new WinInstanceAgents({
+      pipe: () => this.transports.instance(),
+      create: (id, transport) => parts.createInstanceAgent(this.agentOptions(id, transport)),
+      log: parts.log,
+    });
     this.control = new WinSshControl({
       transport: this.transports.control(),
       targets: () => this.broker.targets(),
@@ -85,8 +97,27 @@ export class WinSshNode {
       start: () => this.start(sync),
       stop: async () => {
         await settled();
+        await this.agents.closeAll();
         await this.control.stop().catch(() => {});
       },
+    };
+  }
+
+  /** False with `install_ssh_config = false`. */
+  private writesConfig(): boolean {
+    return this.options.cfg.installSshConfig !== false;
+  }
+
+  private agentOptions(instanceId: string, transport: AgentTransport): InstanceAgentOptions {
+    const { broker, grants, signs } = this;
+
+    return {
+      instanceId,
+      transport,
+      targets: () => broker.targets(),
+      grants,
+      connect: (pair) => broker.connect(pair),
+      sign: (grantId, binding) => signs.forwarder(grantId, binding),
     };
   }
 
@@ -119,7 +150,8 @@ export class WinSshNode {
 
   /**
    * The variables of an instance that has `sshRequests` or `sudoRequests` on: the control pipe, a token, and what the
-   * instance may ask for, as the Linux unit has it. The pipe checks the kinds again with the token.
+   * instance may ask for, as the Linux unit has it. The pipe checks the kinds again with the token. With `sshRequests`,
+   * the pipe of its SSH agent too. That name keeps its backslashes: Git Bash changes a value that starts with slashes.
    */
   private issueEnv = (instanceId: string, allow: InstanceAllow): Record<string, string> => {
     this.withToken.set(instanceId, { ...allow });
@@ -128,6 +160,7 @@ export class WinSshNode {
       CLAUDE_RC_SSH_CONTROL: this.pipe,
       CLAUDE_RC_SSH_TOKEN: this.control.register(instanceId, allow),
       CLAUDE_RC_CONTROL_ALLOW: kinds.join(","),
+      ...(allow.ssh ? { [AGENT_VARIABLE]: this.agents.open(instanceId) } : {}),
     };
   };
 
@@ -138,15 +171,15 @@ export class WinSshNode {
   private async reconcile(): Promise<void> {
     const wanted = allowOfEach(await this.options.instances.list());
 
-    for (const [id, current] of [...this.withToken]) this.keepOnly(id, current, wanted.get(id) ?? NOTHING);
+    for (const [id, current] of [...this.withToken]) await this.keepOnly(id, current, wanted.get(id) ?? NOTHING);
 
     if ([...wanted.values()].some((allow) => allow.sudo)) await this.deploySudoSkill();
   }
 
   /** Narrows the token of one instance to what it still allows, when that is less than its token allows. */
-  private keepOnly(id: string, current: InstanceAllow, next: InstanceAllow): void {
+  private async keepOnly(id: string, current: InstanceAllow, next: InstanceAllow): Promise<void> {
     const kept = { ssh: current.ssh && next.ssh, sudo: current.sudo && next.sudo };
-    if (kept.ssh !== current.ssh || kept.sudo !== current.sudo) this.narrow(id, current, kept);
+    if (kept.ssh !== current.ssh || kept.sudo !== current.sudo) await this.narrow(id, current, kept);
   }
 
   /**
@@ -169,11 +202,13 @@ export class WinSshNode {
   }
 
   /** Waiting sudo requests end first, so that their sessions read the reason. Then the token loses the kinds. */
-  private narrow(id: string, current: InstanceAllow, kept: InstanceAllow): void {
+  private async narrow(id: string, current: InstanceAllow, kept: InstanceAllow): Promise<void> {
     const { events } = this.options;
     const sudoOff = current.sudo && !kept.sudo;
     if (sudoOff) this.sudoBroker.endInstance(id, SUDO_INSTANCE_OFF);
     this.setToken(id, kept);
+    // The agent goes before the event: the hub then ends the grants, and a login that lost its grant would ask for a new one.
+    if (!kept.ssh) await this.agents.close(id);
     if (current.ssh && !kept.ssh) events.publish("ssh.instance-off", { instanceId: id });
     if (sudoOff) events.publish("sudo.instance-off", { instanceId: id });
   }
@@ -230,6 +265,9 @@ export class WinSshNode {
   }
 
   private async start(sync: () => Promise<void>): Promise<void> {
+    // An earlier start can have written the files, before the owner turned them off.
+    if (!this.writesConfig()) void this.parts.clientConfig.remove();
+
     try {
       await this.openControl();
     } catch (error) {

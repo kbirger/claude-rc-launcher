@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { chmod, mkdir, open, readdir, rename, rmdir } from "node:fs/promises";
+import { mkdir, open, readdir, rename, rmdir } from "node:fs/promises";
 import { join } from "node:path";
+import type { AccountFiles } from "./accountfiles";
 import {
   CHECK_AGENT,
   clientConfig,
@@ -17,8 +18,8 @@ import {
 } from "./clientconfig";
 import type { ConfigCheck, ConfigProbe } from "./clientconfig";
 import { ConfigInclude } from "./ConfigInclude";
-import { removeEntry, removeQuietly, writeNewFile } from "./files";
-import { entryAt, othersCanWrite, ownEntry } from "./ownedentry";
+import { removeEntry, removeQuietly } from "./files";
+import { entryAt } from "./ownedentry";
 import type { TargetSummary } from "./SshBroker";
 
 /** The start of the name of a file that is not in use yet. A crash can leave one behind. */
@@ -37,6 +38,8 @@ export interface ClientConfigOptions {
   /** The `exec` text of the platform. It holds only in a session, and has no quotes. */
   sessionTest: string;
   check: ConfigCheck;
+  /** The file work of the platform. */
+  files: AccountFiles;
   log: (line: string) => void;
 }
 
@@ -53,13 +56,6 @@ async function readOwn(path: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
-}
-
-/** Makes the folder with mode 700 when it is missing. A link and a folder of another account are errors. */
-async function ensureOwnFolder(path: string): Promise<void> {
-  const stats = await ownEntry(path, "folder");
-  if (!stats) await mkdir(path, { mode: 0o700 });
-  else if (othersCanWrite(stats)) throw new Error(`others can write to ${path}`);
 }
 
 /**
@@ -85,6 +81,7 @@ export class ClientConfigFiles {
       file: this.file,
       stage: this.folder,
       check: options.check,
+      files: options.files,
     });
   }
 
@@ -120,8 +117,9 @@ export class ClientConfigFiles {
 
   /** One run. Gives the lines for the log. */
   private async run(targets: readonly TargetSummary[]): Promise<string[]> {
-    const { owner, sessionTest } = this.options;
-    const { text, skipped, probes } = clientConfig({ targets, folder: this.folder, owner, sessionTest });
+    const { owner, sessionTest, files } = this.options;
+    const folder = files.configPath(this.folder);
+    const { text, skipped, probes } = clientConfig({ targets, folder, owner, sessionTest });
 
     try {
       if (probes.length > 0) await this.write(targets, { text, probes });
@@ -136,13 +134,12 @@ export class ClientConfigFiles {
     targets: readonly TargetSummary[],
     config: { text: string; probes: ConfigProbe[] },
   ): Promise<void> {
-    const { sshFolder } = this.options;
-    if (!isSafeFolder(sshFolder))
+    const { sshFolder, files } = this.options;
+    if (!isSafeFolder(files.configPath(sshFolder)))
       throw new Error(`the path ${JSON.stringify(sshFolder)} has a character that an ssh config cannot hold`);
-    await ensureOwnFolder(sshFolder);
+    await this.ensureSshFolder();
     const old = await this.currentText();
-    await ensureOwnFolder(this.folder);
-    await chmod(this.folder, 0o700);
+    await files.makePrivate(this.folder);
     await this.removeStaged();
 
     const keys = publicKeys(targets);
@@ -152,17 +149,26 @@ export class ClientConfigFiles {
     await this.include.ensure(config.probes[0]);
   }
 
+  /** Makes the `.ssh` folder when it is missing. A link and a folder of another account are errors. */
+  private async ensureSshFolder(): Promise<void> {
+    const { sshFolder, files } = this.options;
+    const stats = await files.own(sshFolder, "folder");
+    if (!stats) await mkdir(sshFolder, { mode: 0o700 });
+    else if (files.othersCanWrite(stats)) throw new Error(`others can write to ${sshFolder}`);
+  }
+
   /**
    * The text of the file of this node. Undefined when there is none. A file of another node or of the owner is an error.
    * A file that others can write gives an empty text, so that it is made again: `ssh` refuses it.
    */
   private async currentText(): Promise<string | undefined> {
-    const stats = await ownEntry(this.file, "file");
+    const { files, owner } = this.options;
+    const stats = await files.own(this.file, "file");
     if (!stats) return undefined;
     const text = await readOwn(this.file);
-    if (!text?.startsWith(firstLineStart(this.options.owner)))
+    if (!text?.startsWith(firstLineStart(owner)))
       throw new Error(`${this.file} was not written by this node, so it stays as it is`);
-    return othersCanWrite(stats) ? "" : text;
+    return files.othersCanWrite(stats) ? "" : text;
   }
 
   /** Checks the new text, then writes the files that it names, then puts it in place. */
@@ -173,7 +179,7 @@ export class ClientConfigFiles {
     const staged = this.stagedPath();
 
     try {
-      await writeNewFile(staged, config.text);
+      await this.options.files.create(staged, config.text);
       await this.checkAll(staged, config.probes);
       await writeKeys();
       await rename(staged, this.file);
@@ -208,7 +214,7 @@ export class ClientConfigFiles {
     const staged = this.stagedPath();
 
     try {
-      await writeNewFile(staged, text);
+      await this.options.files.create(staged, text);
       await rename(staged, path);
     } finally {
       await removeQuietly(staged);
@@ -237,10 +243,11 @@ export class ClientConfigFiles {
   /** The config goes first: without it, nothing names the other files. */
   private async removeFiles(): Promise<void> {
     if (!(await entryAt(this.file))) return;
-    await ownEntry(this.options.sshFolder, "folder");
+    const { files, sshFolder } = this.options;
+    await files.own(sshFolder, "folder");
     await this.currentText();
     await removeEntry(this.file);
-    if (!(await ownEntry(this.folder, "folder"))) return;
+    if (!(await files.own(this.folder, "folder"))) return;
     await this.removeStaged();
     await this.removeKeys(() => true);
     await removeEntry(join(this.folder, KNOWN_HOSTS_NAME));

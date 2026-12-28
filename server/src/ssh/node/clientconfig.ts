@@ -37,8 +37,8 @@ const HOST_KEY_ALGORITHMS = new Map([
 const PLAIN_ACCOUNT = /^[A-Za-z0-9._+@-]+$/;
 /** A control character can end the line for `ssh`. Newer versions of OpenSSH replace `%` tokens and `${...}` in `User`. */
 const UNSAFE_ACCOUNT = /[\p{Cc}%]|\$\{/u;
-/** A folder that needs no quotes and holds no token, variable or pattern in any option. */
-const SAFE_FOLDER = /^\/[\p{L}\p{N}_./@+=:,-]*$/u;
+/** A folder that needs no quotes and holds no token, variable or pattern in any option. On Windows it has a drive. */
+const SAFE_FOLDER = /^(?:[A-Za-z]:)?\/[\p{L}\p{N}_./@+=:,-]*$/u;
 
 const algorithmsOf = (hostKey: string) => HOST_KEY_ALGORITHMS.get(hostKey.split(" ")[0] ?? "");
 
