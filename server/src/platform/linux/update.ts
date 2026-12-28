@@ -1,7 +1,9 @@
 import type { AuthentikBlueprintSettings } from "../../config";
 import type { RunResult } from "../../shared/runner";
-import { SingleRunUpdater, UpdateRefused, UpdateReporter } from "../../updates";
+import { normalizeVersion } from "../../shared/versions";
+import { RELEASE_TAG_RE, SingleRunUpdater, UpdateRefused, UpdateReporter } from "../../updates";
 import type { ReleaseIo, Updater, UpdateHooks } from "../../updates";
+import { fetchBlueprint } from "./authentikupdate";
 import type { BlueprintIo } from "./authentikupdate";
 import { BlueprintRecheck } from "./BlueprintRecheck";
 import { clientsOf, findClients } from "./clientsearch";
@@ -72,8 +74,17 @@ function recheckOf(env: UpdateEnv, hooks: UpdateHooks): BlueprintRecheck | undef
   const { authentik, blueprintIo } = env;
   if (!authentik || !blueprintIo) return undefined;
   const reporter = new UpdateReporter(hooks);
-  return new BlueprintRecheck(blueprintIo, authentik, (result) => {
-    reporter.authentikCheck(result);
+  return new BlueprintRecheck({
+    io: blueprintIo,
+    settings: authentik,
+    version: env.version,
+    // A build from source has no release, so there is nothing to compare with.
+    ...(RELEASE_TAG_RE.test(env.version)
+      ? { runningBlueprint: () => fetchBlueprint(env, `v${normalizeVersion(env.version)}`) }
+      : {}),
+    report: (result) => {
+      reporter.authentikCheck(result);
+    },
   });
 }
 

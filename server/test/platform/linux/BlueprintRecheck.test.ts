@@ -1,9 +1,21 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { applyBlueprint, blueprintHash } from "../../../src/platform/linux/authentikupdate";
 import { BlueprintRecheck, RECHECK_FILE } from "../../../src/platform/linux/BlueprintRecheck";
+import { CURRENT_CHECK } from "../../../src/updates";
 import type { AuthentikCheck } from "../../../src/updates";
 import { fakeTimers } from "../../faketimers";
-import { BLUEPRINT, enc, EXPECT, fakeAuthentik, fakeIo, REPAIR, SETTINGS, TOKEN_FILE, YAML } from "./fakeauthentik";
+import {
+  BLUEPRINT,
+  enc,
+  EXPECT,
+  fakeAuthentik,
+  fakeIo,
+  REPAIR,
+  SETTINGS,
+  TARGET,
+  TOKEN_FILE,
+  YAML,
+} from "./fakeauthentik";
 
 const MINUTE = 60_000;
 const OLD = blueprintHash(enc("old"));
@@ -24,7 +36,14 @@ function rig() {
   // The time of the timers and of the short waits inside one read.
   const io = { ...machine.io, timers, now: () => timers.now() + machine.state.clock };
   const reports: AuthentikCheck[] = [];
-  const process = () => new BlueprintRecheck(io, SETTINGS, (result) => reports.push(result));
+  const process = (version = "1.0.0", runningBlueprint?: () => Promise<typeof BLUEPRINT>) =>
+    new BlueprintRecheck({
+      io,
+      settings: SETTINGS,
+      version,
+      ...(runningBlueprint ? { runningBlueprint } : {}),
+      report: (result) => reports.push(result),
+    });
   const recheck = process();
 
   const update = () =>
@@ -173,6 +192,77 @@ describe("BlueprintRecheck", () => {
     expect(result.check).toBeUndefined();
     expect(result.error).toContain("after 90 seconds");
     expect(timers.pending()).toBe(0);
+  });
+
+  describe("after a start with another version", () => {
+    const release = () => Promise.resolve(BLUEPRINT);
+
+    test("authentik is read once, and a second start with that version only reports the result again", async () => {
+      const { applied, authentik, machine, reports, process, advance } = rig();
+      applied.hash = NEW;
+      machine.files.set(TARGET, YAML);
+      process("2.0.0", release).start();
+      expect(reports).toEqual([]);
+      await advance(5);
+      expect(reports).toEqual([{ id: CURRENT_CHECK }]);
+
+      const reads = authentik.calls.length;
+      process("2.0.0", release).start();
+      await advance(10);
+      expect(reports).toEqual([{ id: CURRENT_CHECK }, { id: CURRENT_CHECK }]);
+      expect(authentik.calls).toHaveLength(reads);
+      process("3.0.0", release).start();
+      await advance(5);
+      expect(authentik.calls.length).toBeGreaterThan(reads);
+    });
+
+    test("a file that authentik did not apply yet gets the 2 hours too", async () => {
+      const { applied, machine, reports, process, advance } = rig();
+      machine.files.set(TARGET, YAML);
+      process("2.0.0", release).start();
+      await advance(20);
+      expect(reports).toEqual([]);
+      applied.hash = NEW;
+      await advance(5);
+      expect(reports).toEqual([{ id: CURRENT_CHECK }]);
+    });
+
+    test("a file of another release is an error at once, because nothing will write the new one", async () => {
+      const { machine, reports, process, advance, timers } = rig();
+      machine.files.set(TARGET, enc("old"));
+      process("2.0.0", release).start();
+      await advance(5);
+      expect(reports[0]).toMatchObject({ id: CURRENT_CHECK });
+      expect(reports[0].error).toContain("through the hub");
+      expect(timers.pending()).toBe(0);
+    });
+
+    test("no release, or a failed download, reports nothing, and the next start tries again", async () => {
+      const { applied, machine, reports, process, advance } = rig();
+      applied.hash = NEW;
+      machine.files.set(TARGET, YAML);
+      process("dev").start();
+      await advance(5);
+      process("2.0.0", () => Promise.reject(new Error("404"))).start();
+      await advance(5);
+      expect(reports).toEqual([]);
+      process("2.0.0", release).start();
+      await advance(5);
+      expect(reports).toEqual([{ id: CURRENT_CHECK }]);
+    });
+
+    test("an update during the download drops the check", async () => {
+      const { machine, reports, process, advance } = rig();
+      machine.files.set(TARGET, YAML);
+      const download = Promise.withResolvers<typeof BLUEPRINT>();
+      const recheck = process("2.0.0", () => download.promise);
+      recheck.start();
+      await advance(5);
+      recheck.cancel();
+      download.resolve(BLUEPRINT);
+      await settle();
+      expect(reports).toEqual([]);
+    });
   });
 
   test("a broken file is ignored", () => {

@@ -54,6 +54,28 @@ describe("UpdateRecord.finishAuthentikCheck", () => {
     expect(record.list()).toEqual([entry({ host: "nas", status: "updated", warning: "authentik: boom" })]);
   });
 
+  test("a check of the authentik of now settles any old authentik warning, and adds none", async () => {
+    const { record } = await busRecord({ stateDir: dir });
+    const old = entry({ host: "nas", status: "updated", warning: "authentik: does not match" });
+    await record.set(old);
+    await record.finishAuthentikCheck("nas", { id: "current", error: "boom" });
+    expect(record.list()).toEqual([{ ...old, warning: "authentik: boom" }]);
+    await record.finishAuthentikCheck("nas", { id: "current" });
+    const cleared = entry({ host: "nas", status: "updated" });
+    expect(record.list()).toEqual([cleared]);
+    await record.finishAuthentikCheck("nas", { id: "current", error: "boom" });
+    expect(record.list()).toEqual([cleared]);
+
+    for (const kept of [
+      entry({ host: "nas", status: "failed", warning: "sudo helper: x; authentik: y" }),
+      entry({ host: "nas", status: "running", warning: "authentik: y" }),
+    ]) {
+      await record.set(kept);
+      await record.finishAuthentikCheck("nas", { id: "current" });
+      expect(record.list()).toEqual([kept]);
+    }
+  });
+
   test("the result of older checks, or of another host, changes nothing", async () => {
     const { record } = await busRecord({ stateDir: dir });
     await record.set(waiting);

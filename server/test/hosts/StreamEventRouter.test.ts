@@ -208,6 +208,8 @@ describe("StreamEventRouter", () => {
       { host: "node-a", value: { id: "c1", error: "boom" } },
       { host: "node-a", value: { id: "c2" } },
     ]);
+    state.hooks().onStep({ step: "downloading" });
+    expect(state.snapshot().authentikCheck).toBeUndefined();
     state.stop();
   });
 
