@@ -8,6 +8,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   readlink,
@@ -19,9 +20,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { LinuxAccountFiles } from "../../../src/platform/linux/LinuxAccountFiles";
 import { publicKeyBlob } from "../../../src/ssh/agentproto";
 import type { ConfigCheck } from "../../../src/ssh/node/clientconfig";
 import { ClientConfigFiles } from "../../../src/ssh/node/ClientConfigFiles";
+import type { ClientConfigOptions } from "../../../src/ssh/node/ClientConfigFiles";
 import { checkConfig } from "../../../src/ssh/node/commands";
 import type { TargetSummary } from "../../../src/ssh/node/SshBroker";
 
@@ -48,12 +51,13 @@ function target({ id, account, address, ...connect }: Overrides = {}): TargetSum
   };
 }
 
-function files(options: { sshFolder?: string; owner?: string; check?: ConfigCheck; sessionTest?: string } = {}) {
+function files(options: Partial<Omit<ClientConfigOptions, "log">> = {}) {
   return new ClientConfigFiles({
     sshFolder: ssh,
     owner: "/var/lib/node",
     sessionTest: SESSION_TEST,
     check: checkConfig,
+    files: new LinuxAccountFiles(),
     log: (line) => {
       logs.push(line);
     },
@@ -433,6 +437,22 @@ describe("files that are left alone", () => {
     await files().apply([target()]);
     expect(await readdir(elsewhere)).toEqual([]);
     expect(logs).toHaveLength(2);
+  });
+
+  test("where a file does not show its access, the first run of a process makes the file again, and only that run", async () => {
+    await files().apply([target()]);
+    const inode = async () => (await stat(join(ssh, CONFIG))).ino;
+    const old = await inode();
+    const blind = files({ files: Object.assign(new LinuxAccountFiles(), { showsAccess: false }) });
+    // An open file keeps its inode in use, so the new file cannot get the same number.
+    const held = await open(join(ssh, CONFIG));
+    await blind.apply([target()]);
+    const made = await inode();
+    await held.close();
+    expect(made).not.toBe(old);
+    await blind.apply([target()]);
+    expect(await inode()).toBe(made);
+    expect(logs).toEqual([]);
   });
 
   test("links at the names of the key files are replaced and not followed", async () => {

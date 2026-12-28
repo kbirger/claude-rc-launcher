@@ -350,7 +350,7 @@ The node knows the instance from the channel that the session uses. On Linux, ea
 
 ### Access on the first connection
 
-On a Linux node, a session reaches a target with a plain `ssh <target>`. It needs no `claude-rc` command and no extra flags. `git`, `scp`, `rsync` and Ansible work in the same way, because they run `ssh`.
+A session reaches a target with a plain `ssh <target>`. It needs no `claude-rc` command and no extra flags. `git`, `scp`, `rsync` and Ansible work in the same way, because they run `ssh`.
 
 These things happen:
 
@@ -362,7 +362,7 @@ Logins of one instance that wait for the same target share one request. There is
 
 Approve within about 2 minutes. The target closes a login that takes too long. The default of OpenSSH is 120 seconds (`LoginGraceTime`). If you are slower, this login fails, but the request stays open for 10 minutes. If you approve in that time, the next login works at once.
 
-A Windows node does not have this yet. Its sessions use `claude-rc ssh request`.
+On a Windows node, the session must use the OpenSSH client of Windows. Read [SSH requests on a Windows node](#ssh-requests-on-a-windows-node).
 
 When a grant of `claude-rc ssh request` ends, for example because you revoke it, the next `ssh -F` of the session on a Linux node prints `The SSH access to <target> has ended`.
 
@@ -377,11 +377,11 @@ When a grant of `claude-rc ssh request` ends, for example because you revoke it,
 
 The node writes these files for its own account. They hold no secret.
 
-| File | Content |
-|---|---|
-| `~/.ssh/config.claude-rc` | The blocks of the targets. Changes to this file are not kept. |
-| `~/.ssh/claude-rc/known_hosts` | The pinned host key of each target. |
-| `~/.ssh/claude-rc/<target id>.pub` | The public key of each target. |
+| File                               | Content                                                       |
+| ---------------------------------- | ------------------------------------------------------------- |
+| `~/.ssh/config.claude-rc`          | The blocks of the targets. Changes to this file are not kept. |
+| `~/.ssh/claude-rc/known_hosts`     | The pinned host key of each target.                           |
+| `~/.ssh/claude-rc/<target id>.pub` | The public key of each target.                                |
 
 The node also adds one line at the top of `~/.ssh/config`. It makes the file if there is none, and it changes nothing else in it. The path is absolute:
 
@@ -668,13 +668,13 @@ The source of `local` is the address that you set for the node `local`. The hub 
 
 The script accepts five commands and refuses anything else. It never runs a command that the caller sends.
 
-| Command | What it does |
-| --- | --- |
-| `on` | Writes the main line with the list from the state file. |
-| `off` | Removes the main line. The state file stays. |
-| `sources <list>` | Writes the new list to the state file. If the main line is present, it rewrites that line. |
-| `status` | Reads only. It says whether the main line is present, and it gives the list. |
-| `uninstall` | Removes the main line and every provisioner line of the target. Then it removes the state file and the script. |
+| Command          | What it does                                                                                                   |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `on`             | Writes the main line with the list from the state file.                                                        |
+| `off`            | Removes the main line. The state file stays.                                                                   |
+| `sources <list>` | Writes the new list to the state file. If the main line is present, it rewrites that line.                     |
+| `status`         | Reads only. It says whether the main line is present, and it gives the list.                                   |
+| `uninstall`      | Removes the main line and every provisioner line of the target. Then it removes the state file and the script. |
 
 Before each write, the script checks the new key file. The file must hold the provisioner line exactly once, except after `uninstall`. If the check fails, the script writes nothing. This check protects you from a lockout on the machine.
 
@@ -967,18 +967,18 @@ The provisioner line in `authorized_keys` has `from=`, `restrict` and `command=`
 
 The hub runs only on Linux. A node can run on Linux or Windows. The flow is the same on both. These parts differ:
 
-| Part | Linux node | Windows node |
-|---|---|---|
-| Access on the first connection | Yes. Read [Access on the first connection](#access-on-the-first-connection). | Not yet. Sessions use `claude-rc ssh request`. |
-| Control channel | One Unix socket for each instance, `/run/claude-rc-ssh/<instance>/control.sock`. The folder has mode 700 and belongs to the instance user. | One named pipe for the node, `\\.\pipe\claude-rc-control-<hex>`. Each instance has its own token in `CLAUDE_RC_SSH_TOKEN`. |
-| How the node knows the instance | The socket that the session opened | The token that the session sends |
-| Agent of a grant | A Unix socket in the folder of the instance | A named pipe, `\\.\pipe\claude-rc-agent-<hex>`. Only SYSTEM and the service user can open it. |
-| Grant files | In `/run/claude-rc-ssh/<instance>/` | In the `ssh` folder of the data folder of the node. Only SYSTEM, Administrators and the service user can open it. |
-| SSH client | Any `ssh` on the path | Windows OpenSSH 9.0 or newer. The node checks it at start and before each grant. |
-| The `ssh-access` skill | Written at each start and after each change of the instances | Written once at start, when the client check passes |
-| As a managed target | The node runs the install script as the target account and checks that sshd reads the key file | The node runs a PowerShell install script. It does not check the sshd configuration. |
+| Part                            | Linux node                                                                                                                                 | Windows node                                                                                                               |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Access on the first connection  | Yes. Read [Access on the first connection](#access-on-the-first-connection).                                                               | Yes, with the Windows `ssh.exe`. Read [SSH requests on a Windows node](#ssh-requests-on-a-windows-node).                   |
+| Control channel                 | One Unix socket for each instance, `/run/claude-rc-ssh/<instance>/control.sock`. The folder has mode 700 and belongs to the instance user. | One named pipe for the node, `\\.\pipe\claude-rc-control-<hex>`. Each instance has its own token in `CLAUDE_RC_SSH_TOKEN`. |
+| How the node knows the instance | The socket that the session opened                                                                                                         | The token that the session sends                                                                                           |
+| Agent of a grant                | A Unix socket in the folder of the instance                                                                                                | A named pipe, `\\.\pipe\claude-rc-agent-<hex>`. Only SYSTEM and the service user can open it.                              |
+| Grant files                     | In `/run/claude-rc-ssh/<instance>/`                                                                                                        | In the `ssh` folder of the data folder of the node. Only SYSTEM, Administrators and the service user can open it.          |
+| SSH client                      | Any `ssh` on the path                                                                                                                      | Windows OpenSSH 9.0 or newer. The node checks it at start and before each grant.                                           |
+| The `ssh-access` skill          | Written at each start and after each change of the instances                                                                               | Written once at start, when the client check passes                                                                        |
+| As a managed target             | The node runs the install script as the target account and checks that sshd reads the key file                                             | The node runs a PowerShell install script. It does not check the sshd configuration.                                       |
 
-SSH requests on a Windows node are built and have tests, but nobody tried them on a real Windows machine yet. Read [Known open checks](#known-open-checks).
+Access on the first connection was tried on one real Windows machine, with a real target and approvals on a phone. Read [Known open checks](#known-open-checks) for what is not tested.
 
 ## What it does not do
 
@@ -1016,9 +1016,12 @@ The files `<state_dir>/ssh/vault.json` and `<state_dir>/ssh/targets.json` hold a
 
 A Windows node can host sessions that ask for access. The steps are the same as on a Linux node. These points are different:
 
-- A plain `ssh <target>` does not ask for access yet. A session runs `claude-rc ssh request` and then the printed command.
 - The node needs the Windows OpenSSH client, version 9.0 or newer. The install script checks for it. If it is missing, the script installs it. The switch `-NoSshClient` skips this step.
 - The node checks the client at start and before each grant. If the client is missing or too old, the setting Allow SSH requests is not offered. The node gives the reason.
+- Access on the first connection works with `C:\Windows\System32\OpenSSH\ssh.exe` only. In PowerShell, `ssh` is this program. In Git Bash, `ssh` is the program of Git for Windows. It cannot use named pipes, so a session writes the full path of `ssh.exe` there. For Git, set `core.sshCommand` to that path.
+- The node writes `config.claude-rc` and the folder `claude-rc` into `%USERPROFILE%\.ssh` of the service user, and the `Include` line into `config` there. Everybody who could use `config` still can. SYSTEM and Administrators get access too, and no other account. If the path of the profile has a space, the node writes nothing and logs the reason. Use `claude-rc ssh request` then.
+- `ssh.exe` refuses every connection with `Bad permissions` when other users can change `config` or `config.claude-rc`. The node writes `config.claude-rc` again at each start, so a restart of the node repairs that file. It does not check or change the access list of `config`.
+- If the node cannot finish a change of `config`, it puts the old file back. If that fails too, the log names the copy in the folder `claude-rc`.
 - The agent and the control channel are named pipes. A session finds them in the variables `CLAUDE_RC_SSH_CONTROL` and `CLAUDE_RC_SSH_TOKEN`. Each start of an instance makes a new token.
 - The printed command starts with the full path of `ssh.exe`. Use that path. The `ssh` program of Git for Windows cannot use the pipe.
 - The grant files are in the `ssh` folder of the data folder of the node. Only SYSTEM, Administrators and the service user can open that folder.
@@ -1030,8 +1033,8 @@ A Windows node can host sessions that ask for access. The steps are the same as 
 - The key on Asuswrt-Merlin was not tested across a reboot.
 - The router version of the provisioner script was not tested on a real router. Read [The router version](#the-router-version).
 - The provisioner was not tested with a real `claude` session and a real phone. The hand checks above are open.
-- The Windows install script ran on one real Windows machine, for the node and for sudo approval. SSH requests were not tried on that machine.
-- SSH requests on a Windows node were not tested with the real service account or with a second Windows user.
+- The Windows install script ran on one real Windows machine, for the node, for sudo approval and for access on the first connection.
+- SSH requests on a Windows node were not tested with a second Windows user.
 - The Windows install steps that add the OpenSSH client were not run on a machine that lacked it.
 - The passkey flow was proven on one phone.
 - Push delivery to Android Chrome was not tested by hand.

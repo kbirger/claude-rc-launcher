@@ -101,7 +101,7 @@ const TAKEN = new Set(["EEXIST", "EPERM", "EACCES", "EBUSY"]);
  * Writes a new file that must not exist. The file inherits the access list of its folder. An entry at the path that
  * appeared after the removal, or one that cannot be replaced, gives a 409 and stays as it is.
  */
-export async function writeGrantFile(path: string, text: string): Promise<void> {
+export async function writeGrantFile(path: string, text: string | Uint8Array): Promise<void> {
   try {
     await removeEntry(path);
   } catch (error) {

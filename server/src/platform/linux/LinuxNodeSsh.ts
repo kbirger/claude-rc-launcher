@@ -1,5 +1,6 @@
 import type { IdentityFor } from "../../shared/asuser";
 import { HostPlatform } from "../../shared/HostPlatform";
+import { settledWithin } from "../../shared/settledwithin";
 import type { UserDirectory } from "../../shared/users";
 import { GrantTable, PendingSigns, SshBroker, accountRunAs, dropinSshdReads, serialSync, withSync } from "../../ssh";
 import type {
@@ -130,7 +131,8 @@ export class LinuxNodeSsh {
         await settled();
         await this.checking;
         await this.controls.stopAll();
-        await this.configSettled();
+        // Not for long: a check of many targets can take a while.
+        await settledWithin(this.writing, CONFIG_STOP_WAIT_MS);
       },
     };
   }
@@ -138,17 +140,6 @@ export class LinuxNodeSsh {
   /** False with `install_ssh_config = false`. */
   private writesConfig(): boolean {
     return this.options.cfg.installSshConfig !== false;
-  }
-
-  /** Waits for a write of the ssh config that runs, but not for long: a check of many targets can take a while. */
-  private async configSettled(): Promise<void> {
-    const late = Promise.withResolvers<undefined>();
-    // Raw timer: a one-shot time limit of this call, cleared when the call ends. No poll, so no stop().
-    const timer = setTimeout(() => {
-      late.resolve(undefined);
-    }, CONFIG_STOP_WAIT_MS);
-    await Promise.race([this.writing, late.promise]);
-    clearTimeout(timer);
   }
 
   private instanceAgent(instanceId: string, endpoint: UnixAgentTransportOptions): InstanceAgentLike {

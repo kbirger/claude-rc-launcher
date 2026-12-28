@@ -24,6 +24,7 @@ import { sshService } from "../../src/dependency-injection/ssh";
 import { localSsh } from "../../src/dependency-injection/sshnode";
 import { startHub } from "../../src/hubmain";
 import type { Instance } from "../../src/instances/types";
+import { LinuxAccountFiles } from "../../src/platform/linux/LinuxAccountFiles";
 import type { LinuxSshParts } from "../../src/platform/linux/LinuxNodeSsh";
 import { SESSION_TEST } from "../../src/platform/linux/wiring";
 import { DEFAULT_ROLES } from "../../src/roles";
@@ -517,6 +518,7 @@ describe("a plain ssh with a real sshd", () => {
     const clientConfig = new ClientConfigFiles({
       sshFolder,
       owner: path.join(root, "state"),
+      files: new LinuxAccountFiles(),
       sessionTest: SESSION_TEST,
       check: checkConfig,
       log: (line) => void logged.push(line),

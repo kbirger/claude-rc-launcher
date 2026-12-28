@@ -225,8 +225,8 @@ switch.
 - **Linux:** the socket is `agent.sock` in the folder of the instance, next to `control.sock`, with the same owner and
   mode. The unit gets `CLAUDE_RC_SSH_AGENT=<path>`.
 - **Windows:** the agent is a named pipe with a random name, new at each start of the instance. `WinSshNode` sets the
-  variable next to `CLAUDE_RC_SSH_CONTROL`. It uses the form `//./pipe/<name>`, because `ssh.exe` ignores backslashes
-  in `IdentityAgent` (`grantconfig.ts`).
+  variable next to `CLAUDE_RC_SSH_CONTROL`. The value has the form `\\.\pipe\<name>`: Git Bash changes a value that
+  starts with slashes, and `ssh.exe` takes both forms from a variable.
 
 The agent keeps the binding of each client connection. It answers:
 
@@ -371,8 +371,11 @@ on the same machine. All files were temporary and given with `-F`.
 | Access lists, tried with `ssh-keygen` on key files | Accepted: inherited from the profile, and SYSTEM with the account, with or without Administrators. Refused: a file that Users can read                                          |
 | `git` with `core.sshCommand`                       | Logs in through the agent                                                                                                                                                       |
 
-So a Windows node can have the design. Not tried: the real `%USERPROFILE%\.ssh\config`, and `ssh.exe` from a session of
-the node.
+So a Windows node can have the design.
+
+A second test on the same day used a test build of the node, a real target and a phone. In a session, `ssh.exe` with the
+name of the target asked for access and logged in after the approval. The same command ran again without a request. After
+the owner revoked the access and denied the next request, the login failed at once with `Permission denied (publickey)`.
 
 **`ssh` in Git Bash.** A session that runs commands in Git Bash gets the `ssh` of Git for Windows first. That program
 cannot use pipes. Such a session must name `ssh.exe` with its path, as today. In PowerShell, `ssh` is the right program.

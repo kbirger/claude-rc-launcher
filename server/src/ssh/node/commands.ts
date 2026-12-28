@@ -65,15 +65,17 @@ export async function probeDefault(config: string, targetId: string): Promise<{ 
 
 /**
  * What `ssh` makes of a config file for a destination: `ssh -G` prints the options and opens no connection. `agent` is
- * the value of CLAUDE_RC_SSH_AGENT. Without it the variable is not set, as in a shell outside a session.
+ * the value of CLAUDE_RC_SSH_AGENT. Without it the variable is not set, as in a shell outside a session. `ssh` is the
+ * program to run.
  */
 export function checkConfig(
   file: string,
   destination: string,
   agent?: string,
+  ssh = "ssh",
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const { [AGENT_VARIABLE]: _inherited, ...env } = process.env;
-  return runCommand(["ssh", "-F", file, "-G", destination], 10_000, {
+  return runCommand([ssh, "-F", file, "-G", destination], 10_000, {
     ...env,
     ...(agent === undefined ? {} : { [AGENT_VARIABLE]: agent }),
   });

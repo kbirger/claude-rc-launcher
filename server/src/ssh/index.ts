@@ -17,6 +17,9 @@ export { createRunner as createMaintenanceSsh } from "./sshrunner";
 export type { SshRunner } from "./sshrunner";
 export { AGENT_VARIABLE } from "./node/clientconfig";
 export { ClientConfigFiles } from "./node/ClientConfigFiles";
+export type { ConfigCheck } from "./node/clientconfig";
+export type { AccountFiles } from "./node/accountfiles";
+export { entryAt, realEntry } from "./node/ownedentry";
 export { accountRunAs, checkConfig, dropinSshdReads, runCommand, runScript } from "./node/commands";
 export type { ScriptRunner } from "./node/commands";
 export {
@@ -28,6 +31,7 @@ export {
   removeEntry,
   removeQuietly,
   stageFits,
+  writeNewFile,
 } from "./node/files";
 export type { Chown } from "./node/files";
 export { SshdDropin } from "./node/SshdDropin";

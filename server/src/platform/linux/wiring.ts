@@ -22,6 +22,7 @@ import type { GrantAgentFactory, NodeSshFactory, NodeSshOptions, SkillUser } fro
 import { ElevateInstaller, SUDO_SKILL, SUDO_SKILL_DIR } from "../../sudo";
 import type { ComponentResult } from "../../updates";
 import { updateHelperFromRelease } from "./elevateupdate";
+import { LinuxAccountFiles } from "./LinuxAccountFiles";
 import { LinuxElevateMachine, spawnElevateTool } from "./LinuxElevateMachine";
 import { LinuxNodeSsh } from "./LinuxNodeSsh";
 import type { InstanceAgentFactory, LinuxSshParts } from "./LinuxNodeSsh";
@@ -69,6 +70,7 @@ export function accountSshConfig(cfg: Config, log: (line: string) => void): Clie
     owner: stateFolder(cfg),
     sessionTest: SESSION_TEST,
     check: checkConfig,
+    files: new LinuxAccountFiles(),
     log,
   });
 }
