@@ -116,11 +116,11 @@ an approval in that time makes the grant. The next login then works at once.
 
 The node writes these files for the account of its sessions:
 
-| File | Content |
-|---|---|
-| `~/.ssh/config.claude-rc` | The blocks of the targets |
-| `~/.ssh/claude-rc/known_hosts` | The pinned host key of each target |
-| `~/.ssh/claude-rc/<target id>.pub` | The public key of each target |
+| File                               | Content                            |
+| ---------------------------------- | ---------------------------------- |
+| `~/.ssh/config.claude-rc`          | The blocks of the targets          |
+| `~/.ssh/claude-rc/known_hosts`     | The pinned host key of each target |
+| `~/.ssh/claude-rc/<target id>.pub` | The public key of each target      |
 
 They hold no secret. The node also puts one line at the top of `~/.ssh/config`:
 
@@ -230,13 +230,13 @@ switch.
 
 The agent keeps the binding of each client connection. It answers:
 
-| Request | Answer |
-|---|---|
+| Request                            | Answer                                                                                                            |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `session-bind`, not for forwarding | Check the signature of the host key over the session id. Keep the binding. Refuse a second one on the connection. |
-| `session-bind`, for forwarding | Failure. The connection gets no key and no signature from then on, also after another bind. |
-| List keys | With a binding to a pinned host key: the public keys of the targets with that host key. Else an empty list. |
-| Sign | For a key from that list: Decision 3. Else failure. |
-| Anything else | Failure |
+| `session-bind`, for forwarding     | Failure. The connection gets no key and no signature from then on, also after another bind.                       |
+| List keys                          | With a binding to a pinned host key: the public keys of the targets with that host key. Else an empty list.       |
+| Sign                               | For a key from that list: Decision 3. Else failure.                                                               |
+| Anything else                      | Failure                                                                                                           |
 
 The agent is a new class, `InstanceAgent`. It shares `agentproto.ts`, `FrameReader`, `listenStaged` and the
 `AgentTransport` seam with `GrantAgent`, which stays for today's flow.
@@ -350,12 +350,32 @@ new way has been in use for some releases.
 
 A Windows node gets the same design. The files go into `%USERPROFILE%\.ssh` of the service user. These points differ:
 
-- `ssh.exe` runs the `exec` text of `Match` with another shell, and `test` is not a command there. The block needs a
-  Windows form.
+- `ssh.exe` runs the `exec` text of `Match` with `cmd.exe`, also when `SHELL` names a bash, and `test` is not a command
+  there. The block uses `if not defined CLAUDE_RC_SSH_AGENT exit 1`.
 - `git` must use Windows OpenSSH (`core.sshCommand`). The `ssh` of Git for Windows cannot use pipes, as today.
 
-Nothing of this was tried on Windows. The first Windows task is a hand test on a real node: the `exec` form, the pipe in
-`IdentityAgent`, and the arrival of `session-bind`. If one fails, Windows keeps today's flow and Linux ships without it.
+### Hand test of 2026-12-28
+
+On a Windows 11 node (10.0.26200) with OpenSSH_for_Windows 9.5p2, a stand-in agent on a named pipe and a stand-in server
+on the same machine. All files were temporary and given with `-F`.
+
+| Question                                           | Result                                                                                                                                                                          |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which `exec` text holds only with the variable     | `if defined`, `if not defined … exit 1`, `set <name>` and `cmd /d /c set <name>`, with `SHELL` unset or a bash. A full path of `cmd.exe` with slashes fails, and so does `test` |
+| `IdentityAgent $VARIABLE`                          | Works with `//./pipe/<name>` and with `\\.\pipe\<name>` as the value                                                                                                            |
+| `session-bind`                                     | Arrives before the keys are listed, with the pinned host key and a valid signature                                                                                              |
+| A signature after 45 seconds                       | The login works                                                                                                                                                                 |
+| `Include`                                          | A quoted path with a space works. A missing file is ignored                                                                                                                     |
+| `GlobalKnownHostsFile`                             | `/dev/null` works. With `NUL`, the login fails                                                                                                                                  |
+| Wrong host key                                     | Refused before the agent is asked                                                                                                                                               |
+| Access lists, tried with `ssh-keygen` on key files | Accepted: inherited from the profile, and SYSTEM with the account, with or without Administrators. Refused: a file that Users can read                                          |
+| `git` with `core.sshCommand`                       | Logs in through the agent                                                                                                                                                       |
+
+So a Windows node can have the design. Not tried: the real `%USERPROFILE%\.ssh\config`, and `ssh.exe` from a session of
+the node.
+
+**`ssh` in Git Bash.** A session that runs commands in Git Bash gets the `ssh` of Git for Windows first. That program
+cannot use pipes. Such a session must name `ssh.exe` with its path, as today. In PowerShell, `ssh` is the right program.
 
 ## Security
 
@@ -391,7 +411,7 @@ On 2026-12-26, with OpenSSH 9.6p1 on Linux, a real `sshd` and a stand-in agent t
 - `git`, `rsync` and `scp` worked through the config.
 - The blocks matched by name and by account and address, and only with the variable set.
 
-Not tested: Windows, Ansible, Dropbear as a target, and the hub in the flow.
+Not tested: Ansible, Dropbear as a target, and the hub in the flow.
 
 ## Tests
 
