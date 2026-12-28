@@ -171,6 +171,8 @@ Authentik can also apply the file late, for example when the file watcher of its
 
 The next update of the machine ends these checks and does its own read-back. If the hub is offline when the checks end, it gets the result at the next connection.
 
+`claude-rc node update` does not do the blueprint step, and it does not tell the hub about the update. So the agent on the authentik host also checks authentik about 5 minutes after it starts with another version. It downloads the blueprint of its own release and reads authentik back. If the last update left an `authentik:` warning, the result clears it or replaces it. The check adds no warning to a machine that has none. A build from source does not do this check.
+
 An authentik problem never changes the top-level status of the update, and it never stops the update of the agent. The report has an `authentik` entry with the status `up-to-date`, `updated` or `failed`. A failed entry gives the warning `authentik: <error>`. The Updates page shows it in the error color. The message names the field or the problem. It ends with `run authentik-setup --sudo --apply to repair it`. A refused token (HTTP 401 or 403) fails at once. The agent does not put the old file back, because the new file is a checked release file. The update does not repair authentik itself, because a repair needs more rights than the view token has.
 
 ### The first release with these parts

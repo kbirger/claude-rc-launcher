@@ -7,7 +7,7 @@ export { parseUpdateRequest } from "./requests";
 export { SingleRunUpdater } from "./SingleRunUpdater";
 export type { UpdateTracker } from "./tracker";
 export { UpdateReporter } from "./UpdateReporter";
-export { CLIENT, createClientVersions, oneUpdater, parseVersion, UpdateRefused } from "./updater";
+export { CLIENT, createClientVersions, CURRENT_CHECK, oneUpdater, parseVersion, UpdateRefused } from "./updater";
 export type {
   AuthentikCheck,
   ClientLookup,

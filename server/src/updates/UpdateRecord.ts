@@ -4,6 +4,7 @@ import type { HubBus } from "../hosts";
 import { writeAtomic } from "../shared/atomicwrite";
 import { HostPlatform } from "../shared/HostPlatform";
 import { isObject } from "../shared/requests";
+import { CURRENT_CHECK } from "./updater";
 import type { AuthentikCheck } from "./updater";
 import type { UpdateEntry } from "#contracts/hubEvents";
 
@@ -91,12 +92,13 @@ export class UpdateRecord {
 
   /**
    * The end of the later authentik checks of a host: the warning goes away, or the error replaces it. A result of other
-   * checks than those of the entry changes nothing, so an update that came after them keeps its own warning.
+   * checks than those of the entry changes nothing, so an update that came after them keeps its own warning. A
+   * `CURRENT_CHECK` settles any authentik warning, and adds none to an entry without one.
    */
   finishAuthentikCheck(host: string, result: AuthentikCheck): Promise<void> {
     return this.locked(async () => {
       const cur = this.entries.find((existing) => existing.host === host);
-      if (cur?.authentikCheck !== result.id) return;
+      if (!cur || !settles(result, cur)) return;
       const { warning: _warning, authentikCheck: _check, ...rest } = cur;
       await this.apply(result.error === undefined ? rest : { ...rest, warning: `authentik: ${result.error}` });
     });
@@ -117,6 +119,12 @@ export class UpdateRecord {
     this.chain = run.catch(() => {});
     return run;
   }
+}
+
+/** Whether a result of authentik checks is about the warning of the entry. */
+function settles(result: AuthentikCheck, { authentikCheck, status, warning }: UpdateEntry): boolean {
+  if (result.id !== CURRENT_CHECK) return authentikCheck === result.id;
+  return status !== "running" && warning?.startsWith("authentik: ") === true;
 }
 
 const REQUIRED_TEXTS = ["host", "startedAt", "startedBy", "from"] as const;
