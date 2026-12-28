@@ -92,8 +92,8 @@ export class UpdateRecord {
 
   /**
    * The end of the later authentik checks of a host: the warning goes away, or the error replaces it. A result of other
-   * checks than those of the entry changes nothing, so an update that came after them keeps its own warning. A
-   * `CURRENT_CHECK` settles any authentik warning, and adds none to an entry without one.
+   * checks than those of the entry changes nothing, so an update that came after them keeps its own warning. The
+   * error of a `CURRENT_CHECK` also comes on an entry without a warning.
    */
   finishAuthentikCheck(host: string, result: AuthentikCheck): Promise<void> {
     return this.locked(async () => {
@@ -124,7 +124,8 @@ export class UpdateRecord {
 /** Whether a result of authentik checks is about the warning of the entry. */
 function settles(result: AuthentikCheck, { authentikCheck, status, warning }: UpdateEntry): boolean {
   if (result.id !== CURRENT_CHECK) return authentikCheck === result.id;
-  return status !== "running" && warning?.startsWith("authentik: ") === true;
+  if (status === "running") return false;
+  return warning === undefined ? result.error !== undefined : warning.startsWith("authentik: ");
 }
 
 const REQUIRED_TEXTS = ["host", "startedAt", "startedBy", "from"] as const;

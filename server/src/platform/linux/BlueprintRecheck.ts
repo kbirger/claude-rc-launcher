@@ -9,7 +9,7 @@ import { REPAIR } from "./authentikupdate";
 import type { Blueprint, BlueprintIo, ExpectFile } from "./authentikupdate";
 import { BlueprintPoll } from "./BlueprintPoll";
 import type { PollFailure } from "./BlueprintPoll";
-import { BLUEPRINT_FILE, BLUEPRINT_PREV, BlueprintFailure, blueprintHash, BlueprintWriter } from "./BlueprintWriter";
+import { BLUEPRINT_PREV, BlueprintFailure, blueprintHash, BlueprintWriter } from "./BlueprintWriter";
 
 /** Keeps the checks over the restart that ends most updates. Only root can write its folder. */
 export const RECHECK_FILE = path.join(path.dirname(BLUEPRINT_PREV), "recheck.json");
@@ -20,9 +20,11 @@ const WINDOW_MS = 2 * 60 * 60_000;
 /** One check polls for this long, so that a short hiccup of authentik does not decide it. */
 const READ_MS = 10_000;
 
-/** A command-line update does not write the file, so authentik cannot catch up by itself. */
-const OTHER_FILE =
-  "the blueprint file is not the one of this version, because the last update did not write it. Update this machine through the hub to write it";
+/**
+ * The wait after a start before the blueprint step. It is longer than the 30 seconds in which an update can roll back,
+ * and than the 90 seconds in which the hub can still wait for the new version before it writes the update entry.
+ */
+const START_WAIT_MS = 2 * 60_000;
 
 interface PendingCheck {
   id: string;
@@ -53,11 +55,12 @@ const isStored = (value: unknown): value is Stored =>
 
 /**
  * Goes on reading authentik after an update whose read-back ended before authentik applied the blueprint. It reads every
- * 5 minutes for up to 2 hours, and reports one result: authentik matches the release, or an error. It reads only, like the
- * read-back of the update. The next update cancels it.
+ * 5 minutes for up to 2 hours, and reports one result: authentik matches the release, or an error. The next
+ * update cancels it.
  *
- * It also reads authentik once after a start with a version that has no result yet. `claude-rc node update` replaces the
- * binary without the blueprint step and without the hub, so the warning of an earlier update would stay for good.
+ * It also does the blueprint step once after a start with a version that has no good result yet: it writes the blueprint
+ * of that version and reads authentik back. `claude-rc node update` and the installer only replace the binary, so the
+ * agent brings the blueprint along by itself.
  */
 export class BlueprintRecheck {
   /** Changes when the checks are cancelled, stopped or replaced. A check of an older turn drops its answer. */
@@ -94,19 +97,25 @@ export class BlueprintRecheck {
     const stored = this.load();
 
     if (stored && "pending" in stored) {
-      this.arm(stored.pending, this.io.now() >= stored.pending.until ? 0 : INTERVAL_MS);
+      this.applyLater(stored.pending);
       return;
     }
 
     if (stored) this.deps.report(stored.result);
-    if (stored?.version !== this.deps.version) this.checkRunningLater();
+    const done = stored?.version === this.deps.version && stored.result.error === undefined;
+    if (!done) this.applyLater(undefined);
   }
 
-  private checkRunningLater(): void {
+  /** `pending` are the checks of the process before. They go on when there is no blueprint to compare with. */
+  private applyLater(pending: PendingCheck | undefined): void {
     const { runningBlueprint } = this.deps;
-    if (!runningBlueprint) return;
-    // The wait lets the hub write the result of the update that restarted this process first.
-    this.later(INTERVAL_MS, (turn) => this.checkRunning(runningBlueprint, turn));
+
+    if (runningBlueprint) this.later(START_WAIT_MS, (turn) => this.applyRunning(runningBlueprint, pending, turn));
+    else if (pending) this.goOn(pending);
+  }
+
+  private goOn(pending: PendingCheck): void {
+    this.arm(pending, this.io.now() >= pending.until ? 0 : INTERVAL_MS);
   }
 
   /** Ends the checks of this process. The next process goes on with them. */
@@ -138,34 +147,47 @@ export class BlueprintRecheck {
     }, delayMs);
   }
 
-  /** The check after a start with another version. When the release cannot be downloaded, the next start tries again. */
-  private async checkRunning(runningBlueprint: () => Promise<Blueprint>, turn: number): Promise<void> {
+  /** The blueprint step after a start. When the release cannot be downloaded, the next start tries again. */
+  private async applyRunning(
+    runningBlueprint: () => Promise<Blueprint>,
+    pending: PendingCheck | undefined,
+    turn: number,
+  ): Promise<void> {
     let blueprint: Blueprint;
 
     try {
       blueprint = await runningBlueprint();
     } catch (error) {
-      console.error(`cannot check authentik after the start: ${message(error)}`);
+      console.error(`cannot get the authentik blueprint of this version: ${message(error)}`);
+      if (pending && turn === this.turn) this.goOn(pending);
       return;
     }
 
     if (turn !== this.turn) return;
-    const hash = blueprintHash(blueprint.yaml);
-
-    if (this.folderHash() !== hash) {
-      this.finish({ id: CURRENT_CHECK, error: OTHER_FILE });
-      return;
-    }
-
-    await this.check({ id: CURRENT_CHECK, hash, expect: blueprint.expect, until: this.io.now() + WINDOW_MS }, turn);
+    const next = this.checkOf(blueprint, pending);
+    if (this.write(blueprint, next)) await this.check(next, turn);
   }
 
-  /** The hash of the file in the blueprint folder, or undefined when it cannot be read. */
-  private folderHash(): string | undefined {
+  /** The checks for this blueprint. They keep the id of checks that wait already, so that the hub knows the result. */
+  private checkOf({ yaml, expect }: Blueprint, pending: PendingCheck | undefined): PendingCheck {
+    const hash = blueprintHash(yaml);
+    if (pending?.hash === hash) return pending;
+    return { id: pending?.id ?? CURRENT_CHECK, hash, expect, until: this.io.now() + WINDOW_MS };
+  }
+
+  /** Puts the blueprint in the folder when it is not there yet. False when that failed: the result is then reported. */
+  private write({ yaml }: Blueprint, pending: PendingCheck): boolean {
+    const log = (line: string) => {
+      console.log(line);
+    };
+
     try {
-      return blueprintHash(this.io.readFile(path.join(this.deps.settings.folder, BLUEPRINT_FILE)));
-    } catch {
-      return undefined;
+      new BlueprintWriter(this.io, this.deps.settings, log).write(yaml);
+      this.save({ pending });
+      return true;
+    } catch (error) {
+      this.finish({ id: pending.id, error: `${message(error)}. ${REPAIR}` });
+      return false;
     }
   }
 

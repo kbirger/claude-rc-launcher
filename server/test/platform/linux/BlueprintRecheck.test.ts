@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { applyBlueprint, blueprintHash } from "../../../src/platform/linux/authentikupdate";
+import { applyBlueprint, BLUEPRINT_PREV, blueprintHash } from "../../../src/platform/linux/authentikupdate";
 import { BlueprintRecheck, RECHECK_FILE } from "../../../src/platform/linux/BlueprintRecheck";
 import { CURRENT_CHECK } from "../../../src/updates";
 import type { AuthentikCheck } from "../../../src/updates";
@@ -227,14 +227,64 @@ describe("BlueprintRecheck", () => {
       expect(reports).toEqual([{ id: CURRENT_CHECK }]);
     });
 
-    test("a file of another release is an error at once, because nothing will write the new one", async () => {
-      const { machine, reports, process, advance, timers } = rig();
+    test("a file of another release is replaced, after the time in which the update can roll back", async () => {
+      const { applied, machine, timers, reports, process } = rig();
       machine.files.set(TARGET, enc("old"));
+      applied.hash = NEW;
+      process("2.0.0", release).start();
+      await timers.advance(MINUTE);
+      await settle();
+      expect(machine.text(TARGET)).toBe("old");
+      await timers.advance(MINUTE);
+      await settle();
+      expect(machine.text(TARGET)).toBe("blueprint v2");
+      expect(machine.text(BLUEPRINT_PREV)).toBe("old");
+      expect(reports).toEqual([{ id: CURRENT_CHECK }]);
+    });
+
+    test("a file that cannot be written is an error, and the next start tries again", async () => {
+      const { applied, io, machine, reports, process, advance, timers } = rig();
+      applied.hash = NEW;
+
+      io.assertRootOnlyFolder = () => {
+        throw new Error("writable by group");
+      };
+
       process("2.0.0", release).start();
       await advance(5);
-      expect(reports[0]).toMatchObject({ id: CURRENT_CHECK });
-      expect(reports[0].error).toContain("through the hub");
+      expect(reports).toHaveLength(1);
+      expect(reports[0].error).toContain("writable by group");
+      expect(reports[0].error).toEndWith(REPAIR);
       expect(timers.pending()).toBe(0);
+      expect(machine.files.has(TARGET)).toBe(false);
+
+      io.assertRootOnlyFolder = () => {};
+
+      process("2.0.0", release).start();
+      await advance(5);
+      expect(reports.at(-1)).toEqual({ id: CURRENT_CHECK });
+    });
+
+    test("a newer blueprint takes over the checks that wait, with their id", async () => {
+      const { applied, machine, reports, process, recheck, update, advance } = rig();
+      const { check } = await update();
+      recheck.stop();
+      const newer = { ...BLUEPRINT, yaml: enc("blueprint v3") };
+      process("3.0.0", () => Promise.resolve(newer)).start();
+      applied.hash = blueprintHash(newer.yaml);
+      await advance(5);
+      expect(machine.text(TARGET)).toBe("blueprint v3");
+      expect(reports).toEqual([{ id: String(check) }]);
+    });
+
+    test("checks that wait go on when the release cannot be downloaded", async () => {
+      const { applied, reports, process, recheck, update, advance } = rig();
+      const { check } = await update();
+      recheck.stop();
+      process("2.0.0", () => Promise.reject(new Error("404"))).start();
+      applied.hash = NEW;
+      await advance(10);
+      expect(reports).toEqual([{ id: String(check) }]);
     });
 
     test("no release, or a failed download, reports nothing, and the next start tries again", async () => {
