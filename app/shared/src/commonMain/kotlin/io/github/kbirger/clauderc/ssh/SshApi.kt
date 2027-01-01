@@ -10,7 +10,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import kotlin.io.encoding.Base64
 
 // The SSH routes of the hub that the phone uses (docs/api.md): the vault's state, a pending phone slot, and the SSH
@@ -120,15 +119,10 @@ suspend fun approveGrant(
     grant: SshGrant,
     approval: Approval,
 ) {
-    val unlock = approval.unlock
     client.post(
         "/ssh/grants/${grant.id.encodeURLPathPart()}/approve",
         buildJsonObject {
-            putJsonObject("unlock") {
-                put("method", "device")
-                put("slotId", unlock.slotId)
-                put("secret", SECRET_BASE64.encode(unlock.secret))
-            }
+            put("unlock", approval.unlock.toJson())
             if (!grant.maintenance) {
                 put("minutes", approval.minutes)
             }
@@ -146,7 +140,15 @@ class Approval(
 class DeviceUnlock(
     val slotId: String,
     val secret: ByteArray,
-)
+) {
+    /** The `unlock` of a request body (docs/api.md). */
+    internal fun toJson(): JsonObject =
+        buildJsonObject {
+            put("method", "device")
+            put("slotId", slotId)
+            put("secret", SECRET_BASE64.encode(secret))
+        }
+}
 
 private fun grantOf(item: JsonObject): SshGrant =
     SshGrant(

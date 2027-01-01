@@ -8,17 +8,12 @@ import io.github.kbirger.clauderc.phone.PhoneRecord
 import io.github.kbirger.clauderc.platform.AppLink
 import io.github.kbirger.clauderc.platform.DeviceKeys
 import io.github.kbirger.clauderc.platform.KeyPrompt
-import io.github.kbirger.clauderc.platform.KeyUseCancelled
 import io.github.kbirger.clauderc.platform.KeysGone
 import io.github.kbirger.clauderc.platform.LoginBrowser
 import io.github.kbirger.clauderc.platform.LoginCancelled
 import io.github.kbirger.clauderc.push.PushRequest
 import io.github.kbirger.clauderc.push.deny
-import io.github.kbirger.clauderc.ssh.Approval
-import io.github.kbirger.clauderc.ssh.DeviceUnlock
 import io.github.kbirger.clauderc.ssh.SshGrant
-import io.github.kbirger.clauderc.ssh.approveGrant
-import io.github.kbirger.clauderc.ssh.pendingGrants
 import io.github.kbirger.clauderc.ssh.unlockInfo
 import io.github.kbirger.clauderc.sudo.SudoSigner
 import io.github.kbirger.clauderc.sudo.SudoStatus
@@ -98,6 +93,7 @@ class AppShellActions(
 ) : ShellActions,
     SessionActions by AppSessionActions(hub, parts.session, platform) {
     private val sudo = SudoSigner(parts.client, parts.keys, platform::nowSeconds)
+    private val ssh = SshUnlocker(parts)
 
     override suspend fun hello(): JsonElement =
         buildJsonObject {
@@ -123,29 +119,16 @@ class AppShellActions(
         requestId: String,
     ): String =
         when (kind) {
-            SSH -> approveSsh(requestId)
+            SSH -> ssh.approve(requestId)
             SUDO -> sudo.approve(TicketRoute.Request, requestId)
             DEVICE_CHANGE -> sudo.approve(TicketRoute.Change, requestId)
             else -> error("This app does not approve $kind requests")
         }
 
-    private suspend fun approveSsh(requestId: String): String {
-        val slotId = parts.phone.slotId() ?: error("This phone has not joined the vault")
-        val grant =
-            pendingGrants(parts.client).firstOrNull { it.id == requestId } ?: error("This request no longer waits")
-        val secret =
-            try {
-                parts.keys.slotSecret(approvePrompt(grant))
-            } catch (ignoredCancel: KeyUseCancelled) {
-                return "denied"
-            }
-        try {
-            approveGrant(parts.client, grant, Approval(DeviceUnlock(slotId, secret), grant.minutes))
-        } finally {
-            secret.fill(0)
-        }
-        return DONE
-    }
+    override suspend fun sshTest(
+        targetId: String,
+        node: String,
+    ): JsonElement = ssh.test(targetId, node)
 
     override suspend fun deny(
         kind: String,

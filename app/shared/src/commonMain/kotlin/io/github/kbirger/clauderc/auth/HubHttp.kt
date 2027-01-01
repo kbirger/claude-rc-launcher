@@ -2,6 +2,7 @@ package io.github.kbirger.clauderc.auth
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.accept
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -20,6 +21,8 @@ fun hubHttp(engine: HttpClientEngine): HttpClient =
     HttpClient(engine) {
         expectSuccess = false
         followRedirects = false
+        // No limit of its own here: it lets one slow call ask for more time than the engine gives.
+        install(HttpTimeout)
     }
 
 /** Posts JSON with [headers]. Sends no `Origin`: the hub's CSRF check refuses any origin but its own. */

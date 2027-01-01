@@ -4,7 +4,9 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import UsernameHint from "./UsernameHint.svelte";
+  import { inAppShell } from "../../shared/appshell";
   import { PASSPHRASE_NAME } from "./passphrase";
+  import { PASSKEY_USE_IN_APP } from "./prf";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
   import ResponsiveSheetContent from "#lib/components/ResponsiveSheetContent.svelte";
   import { untrack } from "svelte";
@@ -185,6 +187,8 @@
             </Button>
           </div>
         {/if}
+      {:else if !ways.passphrase && inAppShell()}
+        <p class="text-sm text-muted-foreground">{PASSKEY_USE_IN_APP}</p>
       {:else}
         <div class="grid gap-1">
           <Label for="{uid}-pass">Passphrase</Label>

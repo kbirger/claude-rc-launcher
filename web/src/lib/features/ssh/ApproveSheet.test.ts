@@ -2,8 +2,10 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "#lib/shared/query";
+import { fakeBridge } from "../../../../test/fakebridge";
 import type { Grant, SshStatus } from "./api";
 import ApproveSheetHarness from "./ApproveSheetHarness.svelte";
+import { PASSKEY_USE_IN_APP } from "./prf";
 
 const prf = vi.hoisted(() => ({ registerPasskey: vi.fn(), unlockWithPasskey: vi.fn() }));
 vi.mock("./prf", async (importActual) => ({ ...(await importActual<typeof import("./prf")>()), ...prf }));
@@ -472,4 +474,25 @@ test("a vault with a passkey and a passphrase offers the passkey first and the p
     secret: Buffer.from(PASS).toString("base64url"),
   });
   expect(prf.unlockWithPasskey).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["passphrase", true],
+  ["passkey only", false],
+])("inside the app the sheet of a hub with %s offers no passkey", (_case, passphrase) => {
+  open.push(fakeBridge().install());
+  const addedAt = "2026-12-01T00:00:00.000Z";
+  show({
+    setUp: true,
+    vaultVersion: 2,
+    slots: [
+      { id: "p1", type: "prf", name: "iPhone", credentialId: "cred1", addedAt },
+      ...(passphrase ? [{ id: "w1", type: "passphrase" as const, name: "Passphrase", addedAt }] : []),
+    ],
+    pendingRewrap: [],
+    nodes: [],
+  });
+  expect(document.body.textContent).not.toContain("The passkey asks you to confirm.");
+  expect(document.querySelector('input[type="password"]') !== null).toBe(passphrase);
+  expect(document.body.textContent?.includes(PASSKEY_USE_IN_APP)).toBe(!passphrase);
 });

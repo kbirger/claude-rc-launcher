@@ -19,8 +19,8 @@ import kotlinx.serialization.json.put
 /** The name of the object that the page sees. */
 const val BRIDGE_NAME = "ClaudeRcApp"
 
-/** The version of the messages that this app answers. */
-const val BRIDGE_VERSION = 1
+/** The version of the messages that this app answers. Version 2 added `sshTest`. */
+const val BRIDGE_VERSION = 2
 
 /** One message of the page. */
 sealed interface BridgeCall {
@@ -104,6 +104,15 @@ sealed interface BridgeCall {
         override suspend fun sendTo(actions: ShellActions): JsonElement = actions.sudoEnroll(name)
     }
 
+    /** Tests SSH target [targetId] from [node]. */
+    data class SshTest(
+        override val id: Long,
+        val targetId: String,
+        val node: String,
+    ) : BridgeCall {
+        override suspend fun sendTo(actions: ShellActions): JsonElement = actions.sshTest(targetId, node)
+    }
+
     /** A type that this app does not know, or one with missing members. */
     data class Unknown(
         override val id: Long,
@@ -144,6 +153,7 @@ private val bodyCalls: Map<String, (Long, String, JsonObject) -> BridgeCall> =
         "deny" to ::requestCall,
         "push" to ::pushCall,
         "browserStep" to ::stepCall,
+        "sshTest" to ::sshTestCall,
         "sudoEnroll" to { id, _, body -> BridgeCall.SudoEnroll(id, body.text("name")) },
     )
 
@@ -179,6 +189,20 @@ private fun stepCall(
     type: String,
     body: JsonObject,
 ): BridgeCall = body.text("path")?.let { BridgeCall.BrowserStep(id, it) } ?: BridgeCall.Unknown(id, type)
+
+private fun sshTestCall(
+    id: Long,
+    type: String,
+    body: JsonObject,
+): BridgeCall {
+    val targetId = body.text("targetId")
+    val node = body.text("node")
+    return if (targetId == null || node == null) {
+        BridgeCall.Unknown(id, type)
+    } else {
+        BridgeCall.SshTest(id, targetId, node)
+    }
+}
 
 /** The answer to message [id]. */
 fun bridgeAnswer(

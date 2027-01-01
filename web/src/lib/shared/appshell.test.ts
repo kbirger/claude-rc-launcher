@@ -85,6 +85,32 @@ test("a step tab reads its id from the app_step cookie and returns to the app li
   expect(appStepReturn("s 1", "done")).toBe("io.github.kbirger.clauderc:/step?id=s%201&result=done");
 });
 
+test.each([
+  [2, true, true],
+  [1, true, false],
+  [2, false, false],
+])("with app version %i and joined %s, the phone can test SSH: %s", async (version, joined, can) => {
+  const shell = new AppShell(
+    fakeBridge({ hello: { ok: true, value: { version } }, phone: { ok: true, value: { joined } } }).port,
+  );
+  expect(await shell.canTestSsh()).toBe(can);
+});
+
+test.each([
+  [{ result: "passed" }, { result: "passed" }],
+  [{ result: "denied" }, { result: "denied" }],
+  [
+    { result: "failed", error: "refused" },
+    { result: "failed", error: "refused" },
+  ],
+  [{ result: "odd" }, { result: "failed" }],
+  ["passed", { result: "failed" }],
+])("sshTest reads the answer %j", async (value, result) => {
+  const bridge = fakeBridge({ sshTest: { ok: true, value } });
+  expect(await new AppShell(bridge.port).sshTest("nas", "node1")).toEqual(result);
+  expect(bridge.sent[0]).toMatchObject({ type: "sshTest", targetId: "nas", node: "node1" });
+});
+
 test("sudoEnroll answers the change and the fingerprint, and refuses an answer without them", async () => {
   const good = new AppShell(
     fakeBridge({ sudoEnroll: { ok: true, value: { changeId: "c1", fingerprint: "ab" } } }).port,

@@ -8,7 +8,7 @@
   import * as Select from "#lib/components/ui/select/index.js";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
   import ResponsiveSheetContent from "#lib/components/ResponsiveSheetContent.svelte";
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import type { SshStatus } from "./api";
   import { hostLabel } from "./hostlabel";
@@ -42,12 +42,18 @@
   const ways = $derived(unlockWays(status));
   const target = $derived(model.target);
   const script = model.script;
+
+  onMount(() => void model.loadPhone());
 </script>
 
 {#snippet unlockField()}
   {#if ways.passkey}
     <p class="text-sm text-muted-foreground">
       The passkey asks you to confirm.{ways.passphrase ? " Or type the passphrase instead." : ""}
+    </p>
+  {:else if model.phoneTests}
+    <p class="text-sm text-muted-foreground" data-phone-test>
+      This phone asks you to confirm with its screen lock.{ways.passphrase ? " Or type the passphrase instead." : ""}
     </p>
   {/if}
   {#if ways.passphrase}

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   PASSKEY_IN_APP_JOINED,
   PASSKEY_IN_APP_NOT_JOINED,
+  PASSKEY_USE_IN_APP,
   registerPasskey,
   unlockWithAnyPasskey,
   unlockWithPasskey,
@@ -197,7 +198,18 @@ test("inside the app shell, on a phone that has joined, a passkey step says the 
   }).install();
 
   try {
-    await expect(unlockWithPasskey("cred", SALT)).rejects.toThrow(PASSKEY_IN_APP_JOINED);
+    await expect(registerPasskey({})).rejects.toThrow(PASSKEY_IN_APP_JOINED);
+  } finally {
+    remove();
+  }
+});
+
+test("inside the app shell, the use of a passkey points to Chrome and not to a new passkey", async () => {
+  const remove = fakeBridge().install();
+
+  try {
+    await expect(unlockWithPasskey("cred", SALT)).rejects.toThrow(PASSKEY_USE_IN_APP);
+    await expect(unlockWithAnyPasskey([{ credentialId: "AQ", salt: SALT }])).rejects.toThrow(PASSKEY_USE_IN_APP);
   } finally {
     remove();
   }
@@ -219,7 +231,7 @@ test("inside the app shell, when the phone does not answer, a passkey step says 
   const remove = fakeBridge({ phone: { ok: false, error: "broken" } }).install();
 
   try {
-    await expect(unlockWithPasskey("cred", SALT)).rejects.toThrow(PASSKEY_IN_APP_NOT_JOINED);
+    await expect(registerPasskey({})).rejects.toThrow(PASSKEY_IN_APP_NOT_JOINED);
   } finally {
     remove();
   }

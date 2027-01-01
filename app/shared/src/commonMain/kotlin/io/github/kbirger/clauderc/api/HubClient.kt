@@ -4,6 +4,7 @@ import io.github.kbirger.clauderc.auth.LoginNeeded
 import io.github.kbirger.clauderc.auth.Session
 import io.github.kbirger.clauderc.auth.hubHttp
 import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.accept
 import io.ktor.client.request.header
 import io.ktor.client.request.request
@@ -40,21 +41,18 @@ class HubClient(
     private val http = hubHttp(engine)
 
     /** `GET /cli/api` + [path]: the JSON body, or null for 204. */
-    suspend fun get(path: String): JsonElement? = call(HttpMethod.Get, path, null)
+    suspend fun get(path: String): JsonElement? = answerOf(Call(HttpMethod.Get, path))
 
+    /** [waitMs]: how long the hub may take to answer, for a call that takes longer than the engine waits. */
     suspend fun post(
         path: String,
         body: JsonElement? = null,
-    ): JsonElement? = call(HttpMethod.Post, path, body)
+        waitMs: Long? = null,
+    ): JsonElement? = answerOf(Call(HttpMethod.Post, path, body, waitMs))
 
-    suspend fun delete(path: String): JsonElement? = call(HttpMethod.Delete, path, null)
+    suspend fun delete(path: String): JsonElement? = answerOf(Call(HttpMethod.Delete, path))
 
-    private suspend fun call(
-        method: HttpMethod,
-        path: String,
-        body: JsonElement?,
-    ): JsonElement? {
-        val call = Call(method, path, body)
+    private suspend fun answerOf(call: Call): JsonElement? {
         val token = session.current()
         var response = send(call)
         if (response.status == HttpStatusCode.Unauthorized) {
@@ -74,6 +72,7 @@ class HubClient(
             method = call.method
             accept(ContentType.Application.Json)
             headers.forEach { (name, value) -> header(name, value) }
+            call.waitMs?.let { wait -> timeout { socketTimeoutMillis = wait } }
             if (call.method != HttpMethod.Get) {
                 setBody(TextContent(call.body?.toString() ?: "", ContentType.Application.Json))
             }
@@ -83,7 +82,8 @@ class HubClient(
     private class Call(
         val method: HttpMethod,
         val path: String,
-        val body: JsonElement?,
+        val body: JsonElement? = null,
+        val waitMs: Long? = null,
     )
 
     private companion object {

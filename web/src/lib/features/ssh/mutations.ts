@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/svelte-query";
+import type { AppShell, SshTestResult } from "../../shared/appshell";
 import {
   addSlot,
   approveGrant,
@@ -106,6 +107,14 @@ export const testTargetMutation = (client: QueryClient) => ({
   mutationKey: [...SSH_KEY, "test-target"] as const,
   mutationFn: ({ id, node, unlock }: { id: string; node: string; unlock: Unlock }) => testTarget(id, node, unlock),
   gcTime: 0,
+  onSettled: () => refreshTargets(client),
+});
+
+/** The same test inside the app: the app unlocks with the phone's own key, so no secret is on the page. */
+export const phoneTestMutation = (client: QueryClient, shell: Pick<AppShell, "sshTest"> | undefined) => ({
+  mutationKey: [...SSH_KEY, "phone-test"] as const,
+  mutationFn: async ({ id, node }: { id: string; node: string }): Promise<SshTestResult> =>
+    shell ? shell.sshTest(id, node) : { result: "failed" },
   onSettled: () => refreshTargets(client),
 });
 

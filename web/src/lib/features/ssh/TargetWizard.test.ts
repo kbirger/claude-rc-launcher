@@ -2,6 +2,7 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createQueryClient } from "#lib/shared/query";
+import { fakeBridge } from "../../../../test/fakebridge";
 import type { SshStatus, TargetDetail } from "./api";
 import TargetWizardHarness from "./TargetWizardHarness.svelte";
 
@@ -574,6 +575,45 @@ test("a passed test shows ready", async () => {
   await waitText("nas is ready");
   const test = posts().find((call) => call.url.endsWith("/test"))!;
   expect(test.body).toEqual({ node: "node1", unlock: { method: "prf", secret: "c2VjcmV0" } });
+});
+
+const VAULT: SshStatus = {
+  ...PRF,
+  vaultVersion: 2,
+  slots: [
+    { id: "p1", type: "prf", name: "Pixel", credentialId: "cred1", addedAt: "2026-12-01T00:00:00.000Z" },
+    { id: "w1", type: "passphrase", name: "Passphrase", addedAt: "2026-12-01T00:00:00.000Z" },
+  ],
+};
+
+const inApp = (version: number) => {
+  const bridge = fakeBridge({
+    hello: { ok: true, value: { version } },
+    phone: { ok: true, value: { joined: true } },
+    sshTest: { ok: true, value: { result: "passed" } },
+  });
+  open.push(bridge.install());
+  return bridge;
+};
+
+test("inside the app the phone's own key unlocks the test, with the passphrase as the other way", async () => {
+  const bridge = inApp(2);
+  await toTest({}, VAULT);
+  await waitText("This phone asks you to confirm with its screen lock. Or type the passphrase instead.");
+  expect(document.body.textContent).not.toContain("The passkey asks you to confirm");
+  press("Test connection");
+  await waitText("nas is ready");
+  expect(bridge.sent.find((message) => message.type === "sshTest")).toMatchObject({ targetId: "nas", node: "node1" });
+  expect(posts().some((call) => call.url.endsWith("/test"))).toBe(false);
+});
+
+test("inside an older app the test asks for the passphrase and offers no passkey", async () => {
+  inApp(1);
+  await toTest({}, VAULT);
+  expect(document.body.textContent).not.toContain("The passkey asks you to confirm");
+  press("Test connection");
+  await waitText("Type the passphrase.");
+  expect(document.querySelector("[data-phone-test]")).toBeNull();
 });
 
 test("the test step asks for a new unlock every time", async () => {

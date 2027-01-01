@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { flushSync } from "svelte";
 import { QueryClient } from "@tanstack/svelte-query";
 import { inRoot } from "../../../../test/effect-root.svelte";
+import type { AppShell, SshTestResult } from "../../shared/appshell";
 import type { SshStatus, TargetDetail } from "./api";
 import { SSH_KEY } from "./queries";
 import { createTargetWizardModel, firstStep } from "./wizard.svelte";
@@ -41,9 +42,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function mount(targetId?: string, status: SshStatus = STATUS) {
+type Shell = Pick<AppShell, "canTestSsh" | "sshTest">;
+
+function mount(targetId?: string, status: SshStatus = STATUS, shell?: Shell) {
   const client = new QueryClient();
-  const { value: model, dispose } = inRoot(() => createTargetWizardModel({ client, targetId, status: () => status }));
+  const { value: model, dispose } = inRoot(() =>
+    createTargetWizardModel({ client, targetId, status: () => status, shell }),
+  );
   flushSync();
   return { model, client, dispose };
 }
@@ -232,6 +237,58 @@ describe("target wizard model", () => {
     await settled(wizard.model);
     expect(wizard.model.testFailure).toBe("");
     expect(wizard.model.step).toBe("done");
+    wizard.dispose();
+  });
+
+  const atPhoneTest = async (canTest: () => Promise<boolean>, answer: SshTestResult) => {
+    answers["GET /api/ssh/targets/nas"] = () => ({ body: detail({ keyFingerprint: "k", hostKey: "h" }) });
+    answers["POST /api/ssh/targets/nas/test"] = () => ({ body: { ok: true } });
+    const shell = { canTestSsh: canTest, sshTest: vi.fn(async () => answer) };
+    const wizard = mount("nas", STATUS, shell);
+    await wizard.model.loadPhone();
+    await vi.waitFor(() => expect(wizard.model.step).toBe("install"));
+    wizard.model.installed();
+    return { ...wizard, shell };
+  };
+
+  const hubTests = () => calls.filter((call) => call.url.endsWith("/test"));
+
+  test.each([
+    [{ result: "passed" } as const, "done", ""],
+    [{ result: "failed", error: "refused" } as const, "test", "refused"],
+    [{ result: "denied" } as const, "test", ""],
+  ])("the phone tests with its own key: %j", async (answer, step, failure) => {
+    const wizard = await atPhoneTest(async () => true, answer);
+    void wizard.model.runTest();
+    await settled(wizard.model);
+    expect(wizard.shell.sshTest).toHaveBeenCalledWith("nas", "node1");
+    expect(hubTests()).toHaveLength(0);
+    expect(wizard.model.step).toBe(step);
+    expect(wizard.model.testFailure).toBe(failure);
+    expect(wizard.model.problem).toBe("");
+    wizard.dispose();
+  });
+
+  test("a typed passphrase wins over the phone's key", async () => {
+    const wizard = await atPhoneTest(async () => true, { result: "denied" });
+    wizard.model.passphrase = PASS;
+    void wizard.model.runTest();
+    await settled(wizard.model);
+    expect(wizard.shell.sshTest).not.toHaveBeenCalled();
+    expect(hubTests()).toHaveLength(1);
+    expect(wizard.model.step).toBe("done");
+    wizard.dispose();
+  });
+
+  test.each([
+    ["cannot test", async () => false],
+    ["does not answer", () => Promise.reject(new Error("the app did not answer"))],
+  ])("an app that %s leaves the passphrase", async (_case, canTest) => {
+    const wizard = await atPhoneTest(canTest, { result: "passed" });
+    void wizard.model.runTest();
+    await settled(wizard.model);
+    expect(wizard.shell.sshTest).not.toHaveBeenCalled();
+    expect(wizard.model.problem).toBe("Type the passphrase.");
     wizard.dispose();
   });
 
