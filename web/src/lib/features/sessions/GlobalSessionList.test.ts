@@ -882,7 +882,8 @@ test("memory sits before the relative time at the end of the id line, and a tap 
   expect(memory!.querySelector("svg[aria-hidden='true']")).not.toBeNull();
   const trigger = time!.matches("[data-session-time]") ? (time as HTMLElement) : time!.querySelector("button")!;
   expect(trigger.textContent).toMatch(/ago|now/);
-  const date = shortDate("2026-11-19T10:00:00.000Z", Date.now());
+  // The time that the harness gives the list.
+  const date = shortDate("2026-11-19T10:00:00.000Z", Date.parse("2026-11-19T12:00:00Z"));
   expect(trigger.textContent).not.toContain(date);
   trigger.click();
   await settle();
