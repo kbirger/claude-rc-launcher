@@ -1,5 +1,6 @@
 import { untrack } from "svelte";
 import { createMutation, createQuery, type QueryClient } from "@tanstack/svelte-query";
+import { appShell, type AppShell, type SshTestResult } from "../../shared/appshell";
 import { hostsQuery } from "../hosts";
 import {
   getSalt,
@@ -15,6 +16,7 @@ import {
   createKeyMutation,
   createTargetMutation,
   pinHostKeyMutation,
+  phoneTestMutation,
   pinManagedMutation,
   scanHostKeyMutation,
   testTargetMutation,
@@ -42,6 +44,8 @@ type WizardOptions = {
   targetId: string | undefined;
   /** The last status that loaded. A failed refetch keeps it. */
   status: () => SshStatus;
+  /** The app's bridge. It defaults to the one of the page, and there is none in a browser. */
+  shell?: Pick<AppShell, "canTestSsh" | "sshTest"> | undefined;
 };
 
 const createHostsQuery = (client: QueryClient) =>
@@ -57,7 +61,11 @@ const createLoadedQuery = (opts: WizardOptions) =>
   );
 
 // One mutation for each call of the wizard to the hub.
-const createCalls = (client: QueryClient) => ({
+const createCalls = (client: QueryClient, shell: WizardOptions["shell"]) => ({
+  phoneTest: createMutation(
+    () => phoneTestMutation(client, shell),
+    () => client,
+  ),
   create: createMutation(
     () => createTargetMutation(client),
     () => client,
@@ -101,6 +109,8 @@ const createCalls = (client: QueryClient) => ({
  */
 export class TargetWizardModel {
   readonly #opts: WizardOptions;
+  readonly #shell: WizardOptions["shell"];
+  #phoneTests = $state(false);
   readonly #hosts: ReturnType<typeof createHostsQuery>;
   readonly #calls: ReturnType<typeof createCalls>;
   /** The read of the target of `targetId`. The sheet shows its error. */
@@ -138,7 +148,8 @@ export class TargetWizardModel {
   constructor(opts: WizardOptions) {
     this.#opts = opts;
     this.#hosts = createHostsQuery(opts.client);
-    this.#calls = createCalls(opts.client);
+    this.#shell = "shell" in opts ? opts.shell : appShell();
+    this.#calls = createCalls(opts.client, this.#shell);
     this.loaded = createLoadedQuery(opts);
     this.script = createScriptQuery(
       opts.client,
@@ -200,6 +211,20 @@ export class TargetWizardModel {
     return this.#sshdSkipped;
   }
 
+  /** True inside the app when the phone can unlock the test with its own key. */
+  get phoneTests() {
+    return this.#phoneTests;
+  }
+
+  /** Asks the app whether the phone can unlock the test. An app that does not answer leaves the passphrase. */
+  loadPhone = async () => {
+    try {
+      this.#phoneTests = (await this.#shell?.canTestSsh()) === true;
+    } catch {
+      this.#phoneTests = false;
+    }
+  };
+
   submitForm = (body: NewTarget) =>
     this.#act(async () => {
       this.#target = await this.#calls.create.mutateAsync(body);
@@ -251,17 +276,11 @@ export class TargetWizardModel {
   runTest = () =>
     this.#act(async () => {
       this.#testFailure = "";
-
-      try {
-        const result = await this.#withUnlock((unlock) =>
-          this.#calls.test.mutateAsync({ id: this.#target!.id, node: this.#node, unlock }),
-        );
-
-        if (result.ok) this.#step = "done";
-        else this.#testFailure = result.error ?? "The test failed.";
-      } finally {
-        this.#calls.test.reset();
-      }
+      // A typed passphrase wins over the phone's key, as it does over a passkey.
+      const byPhone = this.#phoneTests && this.passphrase === "";
+      const answer = await (byPhone ? this.#testWithPhone() : this.#testWithUnlock());
+      if (answer.result === "passed") this.#step = "done";
+      if (answer.result === "failed") this.#testFailure = answer.error ?? "The test failed.";
     });
 
   copy = async (text: string, label: string) => {
@@ -307,6 +326,21 @@ export class TargetWizardModel {
       this.#problem = error instanceof Error ? error.message : "The call failed.";
     } finally {
       this.#busy = false;
+    }
+  }
+
+  #testWithPhone(): Promise<SshTestResult> {
+    return this.#calls.phoneTest.mutateAsync({ id: this.#target!.id, node: this.#node });
+  }
+
+  async #testWithUnlock(): Promise<SshTestResult> {
+    try {
+      const { ok, error } = await this.#withUnlock((unlock) =>
+        this.#calls.test.mutateAsync({ id: this.#target!.id, node: this.#node, unlock }),
+      );
+      return ok ? { result: "passed" } : { result: "failed", ...(error === undefined ? {} : { error }) };
+    } finally {
+      this.#calls.test.reset();
     }
   }
 

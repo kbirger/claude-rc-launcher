@@ -43,7 +43,7 @@ function prfSupport(credential: PublicKeyCredential): { prf: boolean; proved: bo
   return { prf: proved || extension?.enabled === true, proved };
 }
 
-// The messages for a passkey step inside the app shell, where the web view has no passkeys (spec 2026-12-16,
+// The messages for a new passkey inside the app shell, where the web view has no passkeys (spec 2026-12-16,
 // decision 6). The phone approves with its own key instead.
 /** Inside the app, on a phone that has joined the vault. */
 export const PASSKEY_IN_APP_JOINED =
@@ -61,9 +61,16 @@ export async function passkeyInAppMessage(shell: Pick<AppShell, "phone">): Promi
   return joined ? PASSKEY_IN_APP_JOINED : PASSKEY_IN_APP_NOT_JOINED;
 }
 
-async function credentials(): Promise<CredentialsContainer> {
+/** Inside the app, for a step that needs a passkey that exists: an unlock, or a check of the passkey. */
+export const PASSKEY_USE_IN_APP =
+  "Passkeys do not work inside the app. To use your passkey, open SSH access in Chrome.";
+
+/** The passkeys of the browser. `inApp` gives the message for the app shell, where there are none. */
+async function credentials(
+  inApp: (shell: AppShell) => string | Promise<string> = () => PASSKEY_USE_IN_APP,
+): Promise<CredentialsContainer> {
   const shell = appShell();
-  if (shell) throw new UnlockError(await passkeyInAppMessage(shell));
+  if (shell) throw new UnlockError(await inApp(shell));
 
   if (!globalThis.isSecureContext || !globalThis.navigator?.credentials) {
     throw new UnlockError("This browser cannot use passkeys here");
@@ -131,7 +138,7 @@ export async function registerPasskey(options: {
   rpId?: string;
   salt?: string;
 }): Promise<{ credentialId: string; prf: boolean; proved: boolean; secret?: string }> {
-  const container = await credentials();
+  const container = await credentials(passkeyInAppMessage);
   const request = creationOptions(options.rpId ?? location.hostname, options.salt);
   const credential = await prompt(() => container.create(request));
   const support = prfSupport(credential);

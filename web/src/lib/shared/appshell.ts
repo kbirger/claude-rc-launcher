@@ -10,8 +10,10 @@
 /** The name of the object that the app puts on the page. */
 export const BRIDGE_NAME = "ClaudeRcApp";
 
-/** The version of the messages that this web UI sends. */
-export const BRIDGE_VERSION = 1;
+/** The version of the messages that this web UI sends. Version 2 added `sshTest`. */
+export const BRIDGE_VERSION = 2;
+/** The first version of the app that answers `sshTest`. */
+const SSH_TEST_VERSION = 2;
 
 /** The part of the app's object that the page uses. */
 export interface BridgePort {
@@ -55,6 +57,9 @@ export interface SudoEnrolled {
   fingerprint: string;
 }
 
+/** How the test of an SSH target with the phone's key ended. `denied`: the owner closed the prompt, so nothing ran. */
+export type SshTestResult = { result: "passed" } | { result: "denied" } | { result: "failed"; error?: string };
+
 type Reply = { id: number; ok: true; value?: unknown } | { id: number; ok: false; error: string };
 
 type Pending = { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> };
@@ -85,6 +90,13 @@ const STEP_RESULTS: readonly StepResult[] = ["done", "cancelled", "failed"];
 /** The app's answer when it is one of `allowed`, else the last of them (a failure). */
 function resultOf<Result extends string>(value: unknown, allowed: readonly Result[]): Result {
   return allowed.includes(value as Result) ? (value as Result) : (allowed.at(-1) as Result);
+}
+
+/** The app's answer to `sshTest`. An answer that the page does not know is a failure. */
+function sshTestResultOf(value: unknown): SshTestResult {
+  if (!isRecord(value)) return { result: "failed" };
+  if (value.result === "passed" || value.result === "denied") return { result: value.result };
+  return { result: "failed", ...(typeof value.error === "string" ? { error: value.error } : {}) };
 }
 
 /** A client of the app's bridge: typed calls with time limits. */
@@ -142,6 +154,17 @@ export class AppShell {
 
   async deny(kind: ApprovalKind, requestId: string): Promise<"done" | "failed"> {
     return resultOf(await this.call("deny", { kind, requestId }, BRIDGE_TIMEOUTS.session), DENY_RESULTS);
+  }
+
+  /** Whether this phone can test an SSH target with its own key: it joined the vault, and the app is new enough. */
+  async canTestSsh(): Promise<boolean> {
+    const [hello, phone] = await Promise.all([this.hello(), this.phone()]);
+    return hello.version >= SSH_TEST_VERSION && phone.joined;
+  }
+
+  /** Tests SSH target `targetId` from `node`. The app reads the target itself, shows its own prompt and unlocks. */
+  async sshTest(targetId: string, node: string): Promise<SshTestResult> {
+    return sshTestResultOf(await this.call("sshTest", { targetId, node }, BRIDGE_TIMEOUTS.owner));
   }
 
   /** Asks the hub to add this phone's key as a sudo device. The app checks the hub's fingerprint of the key. */

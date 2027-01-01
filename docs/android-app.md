@@ -47,6 +47,8 @@ A request shows as a notification with Approve and Deny.
 
 Access requests in the app has the same Approve with this phone button. A request that the phone cannot sign, such as sudo before the phone is a sudo device, shows Approve with authentik, which opens the authentik page in a Chrome tab.
 
+When you add an SSH target in the app, its Test step works the same way: the app shows the target, its address and the node, and asks for the screen lock. You can also type the passphrase.
+
 Passkeys do not work inside the app. A step that needs one opens in a Chrome tab, logged in for that step.
 
 ## What the app trusts

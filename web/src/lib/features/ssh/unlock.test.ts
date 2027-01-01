@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fakeBridge } from "../../../../test/fakebridge";
 import type { SshStatus } from "./api";
+import { PASSKEY_USE_IN_APP } from "./prf";
 import { makeUnlock, unlockWays } from "./unlock";
 
 const prf = vi.hoisted(() => ({ unlockWithAnyPasskey: vi.fn(), unlockWithPasskey: vi.fn() }));
@@ -75,6 +77,20 @@ test("a vault with only a passphrase asks for it, and one with no other slot say
   expect((await makeUnlock(onlyPassphrase, "", noSaltCall, "w1").catch((error) => error)).message).toBe(
     "No other unlock method is set up.",
   );
+});
+
+test("inside the app shell no passkey is offered or asked, and the passphrase still works", async () => {
+  const remove = fakeBridge().install();
+
+  try {
+    expect(unlockWays(VAULT)).toEqual({ passkey: false, passphrase: true });
+    expect((await makeUnlock(VAULT, "correct horse battery", noSaltCall)).method).toBe("passphrase");
+    await expect(makeUnlock(VAULT, "", noSaltCall)).rejects.toThrow("Type the passphrase.");
+    await expect(makeUnlock(VAULT, "", noSaltCall, "w1")).rejects.toThrow(PASSKEY_USE_IN_APP);
+    expect(prf.unlockWithAnyPasskey).not.toHaveBeenCalled();
+  } finally {
+    remove();
+  }
 });
 
 test("a hub on keys.json taps the passkey with the salt of the key", async () => {

@@ -24,6 +24,15 @@ interface ShellActions : SessionActions {
         requestId: String,
     ): String
 
+    /**
+     * Tests SSH target [targetId] from [node] with the phone's slot, after the native prompt over the target that the
+     * app read from the hub. Answers `{result, error?}`: passed, failed or denied.
+     */
+    suspend fun sshTest(
+        targetId: String,
+        node: String,
+    ): JsonElement
+
     /** Answers done, cancelled or failed. */
     suspend fun join(): String
 

@@ -36,6 +36,11 @@ private class RecordingActions : ShellActions {
                 "enroll $name"
         }
 
+    override suspend fun sshTest(
+        targetId: String,
+        node: String,
+    ): JsonElement = JsonPrimitive("tested").also { calls += "test $targetId $node" }
+
     override suspend fun join(): String = "done".also { calls += "join" }
 
     override suspend fun leave(): String = "done".also { calls += "leave" }
@@ -89,6 +94,7 @@ class ShellBridgeTest {
                 ask("""{"id":4,"type":"sign","payload":"x"}"""),
             )
             assertTrue(ask("""{"id":5,"type":"approve","kind":"sudo"}""")!!.contains(""""ok":false"""))
+            assertTrue(ask("""{"id":6,"type":"sshTest","targetId":"t1"}""")!!.contains(""""ok":false"""))
             assertNull(ask("not json"))
             assertNull(ask("""{"type":"hello"}"""))
             assertTrue(actions.calls.isEmpty())
@@ -105,6 +111,7 @@ class ShellBridgeTest {
             ask("""{"id":6,"type":"approve","kind":"sudo","requestId":"r1"}""")
             ask("""{"id":7,"type":"sudoEnroll","name":"Pixel"}""")
             ask("""{"id":8,"type":"sudoEnroll"}""")
+            ask("""{"id":9,"type":"sshTest","targetId":"t1","node":"kirhub"}""")
             assertEquals(
                 listOf(
                     "hello",
@@ -115,6 +122,7 @@ class ShellBridgeTest {
                     "approve sudo r1",
                     "enroll Pixel",
                     "enroll null",
+                    "test t1 kirhub",
                 ),
                 actions.calls,
             )

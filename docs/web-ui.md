@@ -603,7 +603,8 @@ The Android app shows this web UI in a full-screen web view. The web UI finds th
 - This phone also adds the phone as a sudo device: "Approve sudo with this phone", then one more step. When a node has authentik, Approve with authentik opens the authentik page of the add in a Chrome tab and comes back to the app. Otherwise another phone that approves sudo approves the add on Access requests.
 - On Access requests, a sudo request or a device change that the phone cannot sign shows Approve with authentik in place of Open: the authentik page opens in a Chrome tab, logged in for that step, and the tab goes back to the app when it ends. The add of this phone itself says so and has no Approve with this phone.
 - Notifications points to This phone, because the app does not use web push.
-- Passkeys do not work in the web view. SSH access shows Open in Chrome, which opens the same page in a Chrome tab, logged in for 15 minutes. That tab shows a bar with Back to the app. The passphrase still works inside the app.
+- Passkeys do not work in the web view. SSH access shows Open in Chrome, which opens the same page in a Chrome tab, logged in for 15 minutes. That tab shows a bar with Back to the app. The passphrase still works inside the app, and a step that needs an unlock offers no passkey there.
+- The test of a new SSH target unlocks with the phone's own key when the phone has joined the vault: the app shows its own prompt with the target and the node. A typed passphrase is used instead. An app from before this message asks for the passphrase.
 - When a call gets 401, the web UI asks the app for a fresh session and tries the call once more. The event streams reopen after each fresh session.
 
 ## Notifications
